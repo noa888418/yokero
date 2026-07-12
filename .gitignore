@@ -38,6 +38,8 @@ env/
 Thumbs.db
 
 # Project specific
-# scores.json  # スコアデータはコミットしない場合はコメントを外す
+scores.json
 
-
+# 実行可能ファイルはリポジトリに含める（配布用）
+# dist/ は除外するが、ルートの yokero.exe は含める
+!yokero.exe

@@ -3,6 +3,7 @@ import random
 import json
 import os
 import math
+import glob
 from enum import Enum
 from typing import List, Optional, Tuple
 
@@ -202,14 +203,43 @@ class GameState(Enum):
 # プレイヤークラス
 class Player:
     def __init__(self):
-        self.width = 40
-        self.height = 60
+        # 当たり判定のサイズを設定（以前のプレイヤーサイズ）
+        self.base_width = 32  # 40 * 0.8
+        self.base_height = 48  # 60 * 0.8
+        self.width = self.base_width
+        self.height = self.base_height
+        
+        # 画像を読み込む
+        try:
+            original_image = pygame.image.load("images/pod.png").convert_alpha()
+            original_width = original_image.get_width()
+            original_height = original_image.get_height()
+            
+            # アスペクト比を計算
+            aspect_ratio = original_width / original_height
+            
+            # 当たり判定のサイズに合わせて画像をリサイズ（アスペクト比を保つ）
+            # 高さに合わせて幅を計算
+            target_height = self.base_height
+            target_width = int(target_height * aspect_ratio)
+            
+            # 当たり判定の幅に合わせて調整（幅が当たり判定より小さい場合は拡大）
+            if target_width < self.base_width:
+                # 幅に合わせて高さを計算
+                target_width = self.base_width
+                target_height = int(target_width / aspect_ratio)
+            
+            # 画像をリサイズ
+            self.image = pygame.transform.scale(original_image, (target_width, target_height))
+        except (pygame.error, FileNotFoundError, OSError):
+            # 画像が見つからない場合はNoneに設定
+            self.image = None
+            print("警告: images/pod.pngが見つかりません")
+        
         self.x = 50
         self.y = SCREEN_HEIGHT // 2 - self.height // 2
         self.speed = 7
         self.base_speed = 7
-        self.base_width = 40
-        self.base_height = 60
         self.color = BLUE
         
     def update(self, keys):
@@ -228,20 +258,38 @@ class Player:
                 self.y = 0
             
     def draw(self, screen):
-        # グラデーション効果（簡易版）
-        for i in range(self.height):
-            ratio = i / self.height
-            r = int(self.color[0] * (1 - ratio) + (self.color[0] * 0.7) * ratio)
-            g = int(self.color[1] * (1 - ratio) + (self.color[1] * 0.7) * ratio)
-            b = int(self.color[2] * (1 - ratio) + (self.color[2] * 0.7) * ratio)
-            pygame.draw.line(screen, (r, g, b), 
-                           (self.x, self.y + i), 
-                           (self.x + self.width, self.y + i))
-        # ハイライト
-        highlight_surf = pygame.Surface((self.width, self.height // 3))
-        highlight_surf.set_alpha(50)
-        highlight_surf.fill(WHITE)
-        screen.blit(highlight_surf, (self.x, self.y))
+        # 画像を描画
+        if self.image:
+            # サイズが変更されている場合はリサイズ（アスペクト比を保つ）
+            if self.width != self.image.get_width() or self.height != self.image.get_height():
+                # アスペクト比を計算
+                original_width = self.image.get_width()
+                original_height = self.image.get_height()
+                aspect_ratio = original_width / original_height
+                
+                # 高さに合わせて幅を計算
+                new_height = self.height
+                new_width = int(new_height * aspect_ratio)
+                
+                scaled_image = pygame.transform.scale(self.image, (new_width, new_height))
+                screen.blit(scaled_image, (self.x, self.y))
+            else:
+                screen.blit(self.image, (self.x, self.y))
+        else:
+            # 画像がない場合はフォールバック（グラデーション効果）
+            for i in range(self.height):
+                ratio = i / self.height
+                r = int(self.color[0] * (1 - ratio) + (self.color[0] * 0.7) * ratio)
+                g = int(self.color[1] * (1 - ratio) + (self.color[1] * 0.7) * ratio)
+                b = int(self.color[2] * (1 - ratio) + (self.color[2] * 0.7) * ratio)
+                pygame.draw.line(screen, (r, g, b), 
+                               (self.x, self.y + i), 
+                               (self.x + self.width, self.y + i))
+            # ハイライト
+            highlight_surf = pygame.Surface((self.width, self.height // 3))
+            highlight_surf.set_alpha(50)
+            highlight_surf.fill(WHITE)
+            screen.blit(highlight_surf, (self.x, self.y))
         
     def get_rect(self):
         return pygame.Rect(self.x, self.y, self.width, self.height)
@@ -260,6 +308,8 @@ class Player:
 
 # 障害物クラス
 class Obstacle:
+    panel_images = []
+    
     def __init__(self, x, y, width, height, speed):
         self.x = x
         self.y = y
@@ -270,12 +320,94 @@ class Obstacle:
         self.speed = speed
         self.base_speed = speed
         self.color = WHITE
+        self.debris_type = random.choice(["panel", "beam", "module", "pipe"])
+        self.detail_seed = random.randint(0, 999999)
+        self.sprite_index = random.randint(0, 9)
+        
+        if not Obstacle.panel_images:
+            for i in range(10):
+                try:
+                    Obstacle.panel_images.append(pygame.image.load(f"images/obstacle_panel_{i}.png").convert_alpha())
+                except (pygame.error, FileNotFoundError, OSError):
+                    Obstacle.panel_images = []
+                    break
         
     def update(self):
         self.x -= self.speed
         
     def draw(self, screen):
-        pygame.draw.rect(screen, self.color, (self.x, self.y, self.width, self.height))
+        x, y = int(self.x), int(self.y)
+        w, h = int(self.width), int(self.height)
+        if w <= 0 or h <= 0:
+            return
+        rect = pygame.Rect(x, y, w, h)
+        
+        if Obstacle.panel_images:
+            source = Obstacle.panel_images[self.sprite_index % len(Obstacle.panel_images)]
+            sprite = pygame.transform.smoothscale(source, (w, h))
+            screen.blit(sprite, (x, y))
+            return
+        
+        rng = random.Random(self.detail_seed)
+        base = rng.choice([(92, 99, 112), (111, 116, 124), (72, 84, 96), (126, 101, 82)])
+        dark = (24, 28, 36)
+        edge = (174, 186, 202)
+        scorch = (30, 18, 16)
+        warning = (248, 113, 113)
+        
+        if self.debris_type == "beam":
+            points = [(x + w // 2, y), (x + w, y + h // 8), (x + w // 2, y + h), (x, y + h * 7 // 8)]
+        elif self.debris_type == "pipe":
+            points = [(x + w // 3, y), (x + w, y + h // 5), (x + w * 2 // 3, y + h), (x, y + h * 4 // 5)]
+        elif self.debris_type == "module":
+            cut = max(4, min(w, h) // 5)
+            points = [(x + cut, y), (x + w, y), (x + w, y + h - cut), (x + w - cut, y + h), (x, y + h), (x, y + cut)]
+        else:
+            skew = max(3, min(w, h) // 6)
+            points = [(x + skew, y), (x + w, y + skew), (x + w - skew, y + h), (x, y + h - skew)]
+        
+        pygame.draw.polygon(screen, base, points)
+        pygame.draw.polygon(screen, dark, points, 2)
+        pygame.draw.line(screen, edge, points[0], points[1], 2)
+        
+        # 装甲パネルの継ぎ目
+        if h > 30:
+            for i in range(1, min(5, h // 28 + 1)):
+                py = y + i * h // (min(5, h // 28 + 1) + 1)
+                pygame.draw.line(screen, (42, 48, 58), (x + 4, py), (x + w - 4, py + rng.randint(-3, 3)), 2)
+        if w > 36:
+            for i in range(1, min(4, w // 24 + 1)):
+                px = x + i * w // (min(4, w // 24 + 1) + 1)
+                pygame.draw.line(screen, (36, 42, 52), (px, y + 5), (px + rng.randint(-4, 4), y + h - 5), 1)
+        
+        # 焼け跡と警告ライン
+        burn_rect = pygame.Rect(x + rng.randint(0, max(0, w // 3)), y + rng.randint(0, max(0, h // 3)),
+                                max(6, w // 2), max(6, h // 4))
+        pygame.draw.ellipse(screen, scorch, burn_rect)
+        if h > 38:
+            stripe_y = y + h // 3
+            pygame.draw.line(screen, warning, (x + 3, stripe_y), (x + w - 3, stripe_y + rng.randint(-3, 3)), 2)
+            pygame.draw.line(screen, (251, 191, 36), (x + 3, stripe_y + 5), (x + w - 3, stripe_y + 5 + rng.randint(-3, 3)), 2)
+        
+        # 露出した配線
+        for _ in range(2 if max(w, h) > 60 else 1):
+            wire_color = rng.choice([(56, 189, 248), (248, 113, 113), (251, 191, 36)])
+            sx = x + rng.randint(3, max(3, w - 4))
+            sy = y + rng.randint(3, max(3, h - 4))
+            ex = x + rng.randint(3, max(3, w - 4))
+            ey = y + rng.randint(3, max(3, h - 4))
+            pygame.draw.line(screen, wire_color, (sx, sy), (ex, ey), 2)
+        
+        # 亀裂
+        if w > 18 and h > 18:
+            cx = x + rng.randint(5, max(5, w - 6))
+            cy = y + rng.randint(5, max(5, h - 6))
+            crack = [(cx, cy)]
+            for _ in range(3):
+                crack.append((crack[-1][0] + rng.randint(-10, 10), crack[-1][1] + rng.randint(-10, 10)))
+            pygame.draw.lines(screen, (8, 10, 15), False, crack, 2)
+        
+        pygame.draw.rect(screen, (255, 255, 255, 42), rect, 1)
         
     def get_rect(self):
         return pygame.Rect(self.x, self.y, self.width, self.height)
@@ -698,141 +830,371 @@ class EnergyParticle:
 class TitleBackground:
     def __init__(self):
         self.time = 0
-        self.energy_particles: List[EnergyParticle] = []
-        self.gradient_centers = [
-            (SCREEN_WIDTH * 0.3, SCREEN_HEIGHT * 0.3),
-            (SCREEN_WIDTH * 0.7, SCREEN_HEIGHT * 0.7),
-            (SCREEN_WIDTH * 0.5, SCREEN_HEIGHT * 0.5),
-        ]
-        self.gradient_colors = [
-            [(29, 78, 216), (15, 23, 42), (96, 165, 250)],
-            [(37, 99, 235), (17, 24, 39), (59, 130, 246)],
-            [(96, 165, 250), (15, 23, 42), (147, 197, 253)],
-        ]
-        # エネルギーパーティクルを初期化
-        self._init_energy_particles()
+        self.base_surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT)).convert()
+        self.spark_particles = []
+        self.smoke_particles = []
+        self.space_surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT)).convert()
+        self.shutter_rect = pygame.Rect(432, 276, 338, 326)
+        self.left_shutter_image = None
+        self.right_shutter_image = None
+        self.shutter_frames = []
+        self.shutter_opening = False
+        self.shutter_progress = 0.0
+        self._create_escape_hatch_scene()
+        self._init_spark_particles()
+        self._init_smoke_particles()
         
-    def _init_energy_particles(self):
-        """エネルギーパーティクルを初期化"""
-        for _ in range(30):
+    def _create_escape_hatch_scene(self):
+        """生成画像をタイトル用背景として読み込み、画面サイズにクロップする"""
+        try:
+            source = pygame.image.load("images/title_escape_bay_anime.png").convert()
+            scale = max(SCREEN_WIDTH / source.get_width(), SCREEN_HEIGHT / source.get_height())
+            scaled = pygame.transform.smoothscale(source, (int(source.get_width() * scale), int(source.get_height() * scale)))
+            crop_x = max(0, (scaled.get_width() - SCREEN_WIDTH) // 2)
+            crop_y = max(0, (scaled.get_height() - SCREEN_HEIGHT) // 2)
+            self.base_surface.blit(scaled, (-crop_x, -crop_y))
+        except (pygame.error, FileNotFoundError, OSError):
+            self.base_surface.fill((4, 6, 12))
+        
+        self._load_shutter_frames()
+        
+        self.space_surface.fill((0, 0, 10))
+        for _ in range(180):
             x = random.randint(0, SCREEN_WIDTH)
             y = random.randint(0, SCREEN_HEIGHT)
-            color = random.choice([
-                (96, 165, 250),  # 青
-                (59, 130, 246),  # 明るい青
-                (147, 197, 253),  # 薄い青
-                (255, 255, 255),  # 白
-            ])
-            self.energy_particles.append(EnergyParticle(x, y, color))
+            brightness = random.randint(120, 255)
+            pygame.draw.circle(self.space_surface, (brightness, brightness, brightness), (x, y), random.choice([1, 1, 1, 2]))
+        for _ in range(18):
+            x = random.randint(0, SCREEN_WIDTH)
+            y = random.randint(0, SCREEN_HEIGHT)
+            pygame.draw.circle(self.space_surface, (40, 90, 180), (x, y), random.randint(18, 48), 1)
+        
+        self._cache_shutter_images()
+    
+    def _scale_title_frame(self, source):
+        """タイトル背景差分を画面サイズに合わせてクロップする"""
+        scale = max(SCREEN_WIDTH / source.get_width(), SCREEN_HEIGHT / source.get_height())
+        scaled = pygame.transform.smoothscale(source, (int(source.get_width() * scale), int(source.get_height() * scale)))
+        crop_x = max(0, (scaled.get_width() - SCREEN_WIDTH) // 2)
+        crop_y = max(0, (scaled.get_height() - SCREEN_HEIGHT) // 2)
+        frame = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT)).convert()
+        frame.blit(scaled, (-crop_x, -crop_y))
+        return frame
+    
+    def _load_shutter_frames(self):
+        """シャッター開放差分画像を連番で読み込む"""
+        frame_paths = []
+        for path in sorted(glob.glob(os.path.join("images", "title_escape_bay_open_*.png"))):
+            suffix = os.path.splitext(os.path.basename(path))[0].replace("title_escape_bay_open_", "")
+            if suffix.isdigit():
+                frame_paths.append(path)
+        self.shutter_frames = []
+        for path in frame_paths:
+            try:
+                source = pygame.image.load(path).convert()
+                self.shutter_frames.append(self._scale_title_frame(source))
+            except (pygame.error, FileNotFoundError, OSError):
+                continue
+    
+    def _cache_shutter_images(self):
+        """背景画像に描かれているシャッターを左右に分けて切り出す"""
+        left_rect = pygame.Rect(
+            self.shutter_rect.left,
+            self.shutter_rect.top,
+            self.shutter_rect.width // 2,
+            self.shutter_rect.height
+        )
+        right_rect = pygame.Rect(
+            self.shutter_rect.centerx,
+            self.shutter_rect.top,
+            self.shutter_rect.width - self.shutter_rect.width // 2,
+            self.shutter_rect.height
+        )
+        self.left_shutter_image = self.base_surface.subsurface(left_rect).copy()
+        self.right_shutter_image = self.base_surface.subsurface(right_rect).copy()
+    
+    def _init_spark_particles(self):
+        """火花を軽量な点情報として初期化する"""
+        for _ in range(34):
+            self.spark_particles.append({
+                'x': random.choice([random.randint(80, 320), random.randint(860, 1120), random.randint(420, 780)]),
+                'y': random.choice([random.randint(70, 240), random.randint(520, 740)]),
+                'vx': random.uniform(-0.5, 0.5),
+                'vy': random.uniform(1.0, 2.8),
+                'life': random.randint(20, 80),
+                'max_life': random.randint(45, 90),
+            })
+    
+    def _init_smoke_particles(self):
+        """煙を軽量な点情報として初期化する"""
+        for _ in range(28):
+            self.smoke_particles.append({
+                'x': random.choice([random.randint(40, 260), random.randint(880, 1160)]),
+                'y': random.randint(500, 780),
+                'vx': random.uniform(-0.35, 0.35),
+                'vy': random.uniform(-0.7, -0.18),
+                'radius': random.randint(18, 46),
+                'life': random.randint(55, 150),
+                'max_life': random.randint(120, 190),
+            })
+    
+    def start_escape_sequence(self):
+        """スタート時にシャッターを開く"""
+        self.shutter_opening = True
+        self.shutter_progress = 0.0
+    
+    def reset_escape_sequence(self):
+        """タイトルに戻ったときにシャッターを閉じる"""
+        self.shutter_opening = False
+        self.shutter_progress = 0.0
     
     def update(self):
         """背景を更新"""
         self.time += 1
         
-        # エネルギーパーティクルの更新
-        for particle in self.energy_particles[:]:
-            particle.update()
-            if particle.lifetime <= 0 or particle.radius > SCREEN_WIDTH * 1.5:
-                # 新しいパーティクルを生成
-                x = random.randint(0, SCREEN_WIDTH)
-                y = random.randint(0, SCREEN_HEIGHT)
-                color = random.choice([
-                    (96, 165, 250),
-                    (59, 130, 246),
-                    (147, 197, 253),
-                    (255, 255, 255),
-                ])
-                self.energy_particles.remove(particle)
-                self.energy_particles.append(EnergyParticle(x, y, color))
-    
-    def draw_radial_gradient(self, screen, center_x, center_y, colors, radius, time_offset=0):
-        """放射状グラデーションを描画（アニメーション対応、滑らか版）"""
-        # 色をアニメーション（時間に応じて変化、より滑らかに）
-        animated_colors = []
-        for color in colors:
-            # 色を時間に応じて変化させる（速度を遅くして滑らかに）
-            r, g, b = color
-            r = int(r + math.sin((self.time + time_offset) * 0.003) * 15)  # 0.01 → 0.003、20 → 15
-            g = int(g + math.sin((self.time + time_offset) * 0.004) * 15)  # 0.015 → 0.004、20 → 15
-            b = int(b + math.sin((self.time + time_offset) * 0.0035) * 15)  # 0.012 → 0.0035、20 → 15
-            r = max(0, min(255, r))
-            g = max(0, min(255, g))
-            b = max(0, min(255, b))
-            animated_colors.append((r, g, b))
+        for spark in self.spark_particles:
+            spark['x'] += spark['vx']
+            spark['y'] += spark['vy']
+            spark['life'] -= 1
+            if spark['life'] <= 0 or spark['y'] > SCREEN_HEIGHT - 80:
+                spark['x'] = random.choice([random.randint(80, 320), random.randint(860, 1120), random.randint(420, 780)])
+                spark['y'] = random.choice([random.randint(70, 240), random.randint(520, 720)])
+                spark['vx'] = random.uniform(-0.5, 0.5)
+                spark['vy'] = random.uniform(0.8, 2.2)
+                spark['life'] = random.randint(25, spark['max_life'])
         
-        # 放射状グラデーションを描画（間隔を空けてパフォーマンス向上）
-        step = 2  # 2ピクセルごとに描画（滑らかさとパフォーマンスのバランス）
+        for smoke in self.smoke_particles:
+            smoke['x'] += smoke['vx']
+            smoke['y'] += smoke['vy']
+            smoke['radius'] += 0.05
+            smoke['life'] -= 1
+            if smoke['life'] <= 0 or smoke['y'] < 260:
+                smoke['x'] = random.choice([random.randint(40, 260), random.randint(880, 1160)])
+                smoke['y'] = random.randint(570, 790)
+                smoke['vx'] = random.uniform(-0.35, 0.35)
+                smoke['vy'] = random.uniform(-0.7, -0.18)
+                smoke['radius'] = random.randint(18, 46)
+                smoke['life'] = random.randint(80, smoke['max_life'])
+        
+        if self.shutter_opening:
+            self.shutter_progress = min(1.0, self.shutter_progress + 0.035)
+    
+    def _draw_shutter(self, screen):
+        if not self.left_shutter_image or not self.right_shutter_image:
+            return
+        
+        space_view = self.space_surface.subsurface(self.shutter_rect).copy()
+        screen.blit(space_view, self.shutter_rect)
+        
+        max_half_width = self.shutter_rect.width // 2
+        opening = int(max_half_width * self.shutter_progress)
+        
+        if self.shutter_progress < 1:
+            left_pos = (self.shutter_rect.left - opening, self.shutter_rect.top)
+            right_pos = (self.shutter_rect.centerx + opening, self.shutter_rect.top)
+            screen.blit(self.left_shutter_image, left_pos)
+            screen.blit(self.right_shutter_image, right_pos)
+            
+            seam_alpha = max(0, int(180 * (1 - self.shutter_progress)))
+            seam_surf = pygame.Surface((6, self.shutter_rect.height), pygame.SRCALPHA)
+            seam_surf.fill((56, 189, 248, seam_alpha))
+            screen.blit(seam_surf, (self.shutter_rect.centerx - opening - 3, self.shutter_rect.top))
+            screen.blit(seam_surf, (self.shutter_rect.centerx + opening - 3, self.shutter_rect.top))
+    
+    def draw(self, screen):
+        """タイトル画面背景を描画"""
+        if self.shutter_frames and (self.shutter_opening or self.shutter_progress > 0):
+            frame_index = min(
+                len(self.shutter_frames) - 1,
+                int(self.shutter_progress * len(self.shutter_frames))
+            )
+            screen.blit(self.shutter_frames[frame_index], (0, 0))
+        else:
+            screen.blit(self.base_surface, (0, 0))
+            if self.shutter_opening or self.shutter_progress > 0:
+                self._draw_shutter(screen)
+        
+        # 煙
+        for smoke in self.smoke_particles:
+            alpha = max(0, int(92 * (smoke['life'] / smoke['max_life'])))
+            radius = int(smoke['radius'])
+            smoke_surf = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
+            pygame.draw.circle(smoke_surf, (90, 94, 104, alpha), (radius, radius), radius)
+            screen.blit(smoke_surf, (int(smoke['x'] - radius), int(smoke['y'] - radius)))
+        
+        # 火花
+        for spark in self.spark_particles:
+            alpha = max(35, int(255 * (spark['life'] / spark['max_life'])))
+            color = (255, min(220, alpha), 80)
+            pygame.draw.circle(screen, color, (int(spark['x']), int(spark['y'])), 2)
+            pygame.draw.line(screen, color, (int(spark['x']), int(spark['y'])), (int(spark['x'] - spark['vx'] * 8), int(spark['y'] - spark['vy'] * 5)), 1)
+
+# ゲーム画面背景クラス
+class GameBackground:
+    def __init__(self):
+        self.time = 0
+        self.stars: List[Tuple[float, float, float, float]] = []  # x, y, size, brightness
+        self.nebula_particles: List[Tuple[float, float, Tuple[int, int, int], float]] = []  # x, y, color, alpha
+        self.base_color = BG_DARK
+        self.target_color = BG_DARK
+        self.current_color = BG_DARK
+        self.color_transition_speed = 0.1
+        self.item_effect_timer = 0
+        self.item_effect_color = None
+        
+        # 星を初期化
+        self._init_stars()
+        self._init_nebula()
+        
+        # 地球の画像を読み込む
+        try:
+            original_image = pygame.image.load("images/earth.png").convert_alpha()
+            # 画像を拡大（1.3倍）して見切れるようにする
+            scale_factor = 1.3
+            original_width = original_image.get_width()
+            original_height = original_image.get_height()
+            new_width = int(original_width * scale_factor)
+            new_height = int(original_height * scale_factor)
+            self.earth_image = pygame.transform.scale(original_image, (new_width, new_height))
+        except (pygame.error, FileNotFoundError, OSError):
+            # 画像が見つからない場合はNoneに設定
+            self.earth_image = None
+            print("警告: images/earth.pngが見つかりません")
+    
+    def _init_stars(self):
+        """星を初期化"""
+        for _ in range(150):
+            x = random.uniform(0, SCREEN_WIDTH)
+            y = random.uniform(0, SCREEN_HEIGHT)
+            size = random.uniform(0.5, 2.0)
+            brightness = random.uniform(0.3, 1.0)
+            self.stars.append((x, y, size, brightness))
+    
+    def _init_nebula(self):
+        """星雲パーティクルを初期化"""
+        for _ in range(20):
+            x = random.uniform(0, SCREEN_WIDTH)
+            y = random.uniform(0, SCREEN_HEIGHT)
+            color = random.choice([
+                (29, 78, 216, 30),  # 青
+                (37, 99, 235, 25),  # 明るい青
+                (96, 165, 250, 20),  # 薄い青
+                (147, 197, 253, 15),  # 非常に薄い青
+            ])
+            alpha = random.uniform(10, 40)
+            self.nebula_particles.append((x, y, color[:3], alpha))
+    
+    def update(self, score=0, obstacle_speed=3, item_effect=None):
+        """背景を更新"""
+        self.time += 1
+        
+        # スコアに応じて色を変化（明るく/派手に）
+        score_factor = min(1.0, score / 10000.0)  # スコア10000で最大
+        base_r, base_g, base_b = BG_DARK
+        # スコアが高いほど明るく、青みが強くなる
+        target_r = int(base_r + score_factor * 20)
+        target_g = int(base_g + score_factor * 15)
+        target_b = int(base_b + score_factor * 50)
+        self.target_color = (target_r, target_g, target_b)
+        
+        # アイテム効果に応じた色の変化
+        if item_effect:
+            self.item_effect_timer = 30  # 0.5秒間
+            if item_effect == 'speed':
+                self.item_effect_color = (59, 130, 246)  # 明るい青
+            elif item_effect == 'shrink':
+                self.item_effect_color = (255, 50, 50)  # 赤
+            elif item_effect == 'obstacle_shrink':
+                self.item_effect_color = (50, 255, 50)  # 緑
+            elif item_effect == 'slow':
+                self.item_effect_color = (255, 255, 0)  # 黄
+        
+        # 色の遷移
+        if self.item_effect_timer > 0:
+            # アイテム効果中は一時的に色を変化
+            effect_factor = self.item_effect_timer / 30.0
+            if self.item_effect_color:
+                r = int(self.target_color[0] * (1 - effect_factor * 0.3) + self.item_effect_color[0] * effect_factor * 0.3)
+                g = int(self.target_color[1] * (1 - effect_factor * 0.3) + self.item_effect_color[1] * effect_factor * 0.3)
+                b = int(self.target_color[2] * (1 - effect_factor * 0.3) + self.item_effect_color[2] * effect_factor * 0.3)
+                self.current_color = (r, g, b)
+            self.item_effect_timer -= 1
+        else:
+            # 通常時はスムーズに色を遷移
+            r = int(self.current_color[0] + (self.target_color[0] - self.current_color[0]) * self.color_transition_speed)
+            g = int(self.current_color[1] + (self.target_color[1] - self.current_color[1]) * self.color_transition_speed)
+            b = int(self.current_color[2] + (self.target_color[2] - self.current_color[2]) * self.color_transition_speed)
+            self.current_color = (r, g, b)
+        
+        # 星の移動（速度に応じて加速）
+        speed_factor = obstacle_speed / 3.0  # 基準速度3に対する倍率
+        for i, (x, y, size, brightness) in enumerate(self.stars):
+            # 右から左へ移動（障害物と同じ方向）
+            new_x = x - 0.3 * speed_factor
+            if new_x < -10:
+                new_x = SCREEN_WIDTH + 10
+                y = random.uniform(0, SCREEN_HEIGHT)
+            self.stars[i] = (new_x, y, size, brightness)
+        
+        # 星雲パーティクルの移動
+        for i, (x, y, color, alpha) in enumerate(self.nebula_particles):
+            new_x = x - 0.15 * speed_factor  # 星よりゆっくり
+            if new_x < -50:
+                new_x = SCREEN_WIDTH + 50
+                y = random.uniform(0, SCREEN_HEIGHT)
+                alpha = random.uniform(10, 40)
+            self.nebula_particles[i] = (new_x, y, color, alpha)
+    
+    def draw_radial_gradient_with_noise(self, screen, center_x, center_y, colors, radius):
+        """ノイズテクスチャ付き放射状グラデーション"""
+        step = 5  # パフォーマンスのため5ピクセルごと（3→5に変更）
         for i in range(0, radius, step):
             ratio = i / radius
-            # 複数色のグラデーション（3色以上）
-            if ratio < 0.33:
-                # 最初の色から中間色へ
-                local_ratio = ratio / 0.33
-                r = int(animated_colors[0][0] * (1 - local_ratio) + animated_colors[1][0] * local_ratio)
-                g = int(animated_colors[0][1] * (1 - local_ratio) + animated_colors[1][1] * local_ratio)
-                b = int(animated_colors[0][2] * (1 - local_ratio) + animated_colors[1][2] * local_ratio)
-            elif ratio < 0.66:
-                # 中間色から最後の色へ
-                local_ratio = (ratio - 0.33) / 0.33
-                r = int(animated_colors[1][0] * (1 - local_ratio) + animated_colors[2][0] * local_ratio)
-                g = int(animated_colors[1][1] * (1 - local_ratio) + animated_colors[2][1] * local_ratio)
-                b = int(animated_colors[1][2] * (1 - local_ratio) + animated_colors[2][2] * local_ratio)
+            # 複数色のグラデーション
+            if ratio < 0.5:
+                local_ratio = ratio / 0.5
+                r = int(colors[0][0] * (1 - local_ratio) + colors[1][0] * local_ratio)
+                g = int(colors[0][1] * (1 - local_ratio) + colors[1][1] * local_ratio)
+                b = int(colors[0][2] * (1 - local_ratio) + colors[1][2] * local_ratio)
             else:
-                # 最後の色から外側へ（暗く）
-                local_ratio = (ratio - 0.66) / 0.34
-                r = int(animated_colors[2][0] * (1 - local_ratio) + BG_DARK[0] * local_ratio)
-                g = int(animated_colors[2][1] * (1 - local_ratio) + BG_DARK[1] * local_ratio)
-                b = int(animated_colors[2][2] * (1 - local_ratio) + BG_DARK[2] * local_ratio)
+                local_ratio = (ratio - 0.5) / 0.5
+                r = int(colors[1][0] * (1 - local_ratio) + self.current_color[0] * local_ratio)
+                g = int(colors[1][1] * (1 - local_ratio) + self.current_color[1] * local_ratio)
+                b = int(colors[1][2] * (1 - local_ratio) + self.current_color[2] * local_ratio)
             
-            # ノイズを追加（テクスチャ感、ただし固定シードでちらつきを減らす）
-            # ノイズを位置ベースにして、毎フレーム同じ位置で同じノイズを生成
-            noise_seed = int(center_x + center_y + i) % 11 - 5
+            # ノイズを追加（位置ベースで固定シード）
+            noise_seed = int(center_x + center_y + i + self.time * 0.1) % 7 - 3
             r = max(0, min(255, r + noise_seed))
             g = max(0, min(255, g + noise_seed))
             b = max(0, min(255, b + noise_seed))
             
             color = (r, g, b)
-            # 円を描画（間隔を空けてパフォーマンス向上、でも見た目は滑らか）
             pygame.draw.circle(screen, color, (int(center_x), int(center_y)), radius - i)
     
-    def draw_energy_wave(self, screen, center_x, center_y, time_offset=0):
-        """エネルギー波を描画（より滑らかに）"""
-        wave_count = 3
-        for i in range(wave_count):
-            # 波の速度を遅くして滑らかに
-            wave_radius = 100 + (self.time + time_offset) * 1.5 + i * 50  # 2 → 1.5
-            wave_alpha = int(100 * (1 - (wave_radius % 200) / 200))
-            if wave_alpha > 0:
-                wave_surf = pygame.Surface((wave_radius * 2, wave_radius * 2), pygame.SRCALPHA)
-                wave_color = (96, 165, 250, wave_alpha)
-                pygame.draw.circle(wave_surf, wave_color, (wave_radius, wave_radius), wave_radius, 2)
-                screen.blit(wave_surf, (int(center_x - wave_radius), int(center_y - wave_radius)))
-    
     def draw(self, screen):
-        """タイトル画面背景を描画"""
-        # ベース背景（暗い色）
-        screen.fill(BG_DARK)
+        """ゲーム画面背景を描画"""
+        # ベース背景（動的な色）
+        screen.fill(self.current_color)
         
-        # 複数の中心点から放射状グラデーションを描画
-        for i, (center_x, center_y) in enumerate(self.gradient_centers):
-            # 中心点をアニメーション（移動、より滑らかに）
-            animated_x = center_x + math.sin(self.time * 0.005 + i) * 50  # 0.02 → 0.005
-            animated_y = center_y + math.cos(self.time * 0.005 + i) * 50  # 0.02 → 0.005
-            
-            # 放射状グラデーションを描画
-            colors = self.gradient_colors[i % len(self.gradient_colors)]
-            self.draw_radial_gradient(screen, animated_x, animated_y, colors, 
-                                     int(SCREEN_WIDTH * 0.8), time_offset=i * 100)
+        # 地球の画像を描画（背景レイヤーの一番下、星雲や星よりも後ろ）
+        if self.earth_image:
+            # 地球の位置（右下、見切れるように配置）
+            # 右端と下端にピッタリ合わせる（余白なし）
+            earth_x = SCREEN_WIDTH - self.earth_image.get_width()
+            earth_y = SCREEN_HEIGHT - self.earth_image.get_height()
+            screen.blit(self.earth_image, (earth_x, earth_y))
         
-        # エネルギーパーティクルを描画
-        for particle in self.energy_particles:
-            particle.draw(screen)
+        # 星雲パーティクルを描画
+        for x, y, color, alpha in self.nebula_particles:
+            nebula_surf = pygame.Surface((100, 100), pygame.SRCALPHA)
+            nebula_color = (*color, int(alpha))
+            pygame.draw.circle(nebula_surf, nebula_color, (50, 50), 50)
+            screen.blit(nebula_surf, (int(x - 50), int(y - 50)))
         
-        # エネルギー波を描画（各中心点から）
-        for i, (center_x, center_y) in enumerate(self.gradient_centers):
-            animated_x = center_x + math.sin(self.time * 0.005 + i) * 50  # 0.02 → 0.005
-            animated_y = center_y + math.cos(self.time * 0.005 + i) * 50  # 0.02 → 0.005
-            self.draw_energy_wave(screen, animated_x, animated_y, time_offset=i * 50)
+        # 星を描画
+        for x, y, size, brightness in self.stars:
+            star_color = (int(255 * brightness), int(255 * brightness), int(255 * brightness))
+            pygame.draw.circle(screen, star_color, (int(x), int(y)), int(size))
 
 # エフェクトクラス（演出用、改良版）
 class Effect:
@@ -870,22 +1232,308 @@ class Effect:
             TextRenderer.draw_effect(screen, self.text, self.x, self.y, 
                                    size=size, color=self.color, center=False)
 
+class AnimeBurst:
+    def __init__(self, effect_type, x, y, color=YELLOW, duration=60, text=""):
+        self.effect_type = effect_type
+        self.x = x
+        self.y = y
+        self.color = color
+        self.duration = duration
+        self.text = text
+        self.timer = 0
+        self.active = True
+        self.ray_angles = [random.uniform(0, math.pi * 2) for _ in range(28)]
+        
+    def update(self):
+        self.timer += 1
+        if self.timer >= self.duration:
+            self.active = False
+    
+    def draw(self, screen):
+        if not self.active:
+            return
+        
+        progress = self.timer / self.duration
+        alpha = max(0, int(210 * (1 - progress)))
+        
+        if self.effect_type == "start":
+            self._draw_start_cut(screen, progress, alpha)
+        elif self.effect_type == "item":
+            self._draw_item_burst(screen, progress, alpha)
+        elif self.effect_type == "impact":
+            self._draw_impact_cut(screen, progress, alpha)
+        elif self.effect_type == "highscore":
+            self._draw_highscore_cut(screen, progress, alpha)
+    
+    def _draw_speed_lines(self, screen, center_x, center_y, alpha, reverse=False):
+        line_surf = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        for angle in self.ray_angles:
+            length = random.randint(180, 420)
+            inner = 80 + int(self.timer * 4)
+            if reverse:
+                sx = center_x + math.cos(angle) * (inner + length)
+                sy = center_y + math.sin(angle) * (inner + length)
+                ex = center_x + math.cos(angle) * inner
+                ey = center_y + math.sin(angle) * inner
+            else:
+                sx = center_x + math.cos(angle) * inner
+                sy = center_y + math.sin(angle) * inner
+                ex = center_x + math.cos(angle) * (inner + length)
+                ey = center_y + math.sin(angle) * (inner + length)
+            pygame.draw.line(line_surf, (*self.color[:3], max(0, alpha // 2)), (sx, sy), (ex, ey), 3)
+        screen.blit(line_surf, (0, 0))
+    
+    def _draw_start_cut(self, screen, progress, alpha):
+        sweep_x = int(SCREEN_WIDTH * min(1, progress * 1.4))
+        cut_surf = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        pygame.draw.polygon(cut_surf, (56, 189, 248, alpha // 2), [
+            (0, 0), (sweep_x, 0), (max(0, sweep_x - 180), SCREEN_HEIGHT), (0, SCREEN_HEIGHT)
+        ])
+        pygame.draw.line(cut_surf, (255, 255, 255, alpha), (sweep_x, 0), (max(0, sweep_x - 180), SCREEN_HEIGHT), 5)
+        screen.blit(cut_surf, (0, 0))
+        self._draw_speed_lines(screen, self.x, self.y, alpha)
+    
+    def _draw_item_burst(self, screen, progress, alpha):
+        radius = int(22 + progress * 150)
+        ring_surf = pygame.Surface((radius * 2 + 12, radius * 2 + 12), pygame.SRCALPHA)
+        pygame.draw.circle(ring_surf, (*self.color[:3], alpha), (radius + 6, radius + 6), radius, 5)
+        pygame.draw.circle(ring_surf, (255, 255, 255, alpha), (radius + 6, radius + 6), max(4, radius // 3), 2)
+        screen.blit(ring_surf, (int(self.x - radius - 6), int(self.y - radius - 6)))
+        for i in range(10):
+            angle = i * math.pi * 2 / 10 + self.timer * 0.18
+            sx = self.x + math.cos(angle) * (radius * 0.45)
+            sy = self.y + math.sin(angle) * (radius * 0.45)
+            ex = self.x + math.cos(angle) * radius
+            ey = self.y + math.sin(angle) * radius
+            pygame.draw.line(screen, self.color, (sx, sy), (ex, ey), 2)
+    
+    def _draw_impact_cut(self, screen, progress, alpha):
+        impact_surf = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        impact_surf.fill((248, 113, 113, alpha // 3))
+        screen.blit(impact_surf, (0, 0))
+        self._draw_speed_lines(screen, self.x, self.y, alpha, reverse=True)
+        radius = int(40 + progress * 360)
+        pygame.draw.circle(screen, (255, 255, 255), (int(self.x), int(self.y)), max(2, 14 - int(progress * 12)))
+        pygame.draw.circle(screen, (248, 113, 113), (int(self.x), int(self.y)), radius, 6)
+    
+    def _draw_highscore_cut(self, screen, progress, alpha):
+        banner_h = 138
+        y = int(80 - (1 - min(1, progress * 3)) * banner_h)
+        banner = pygame.Surface((SCREEN_WIDTH, banner_h), pygame.SRCALPHA)
+        banner.fill((5, 8, 20, 230))
+        pygame.draw.line(banner, (251, 191, 36), (0, 8), (SCREEN_WIDTH, 8), 4)
+        pygame.draw.line(banner, (56, 189, 248), (0, banner_h - 8), (SCREEN_WIDTH, banner_h - 8), 4)
+        screen.blit(banner, (0, y))
+        if self.text:
+            TextRenderer.draw_effect(screen, self.text, SCREEN_WIDTH // 2, y + banner_h // 2, size=58, color=self.color, center=True)
+
+
+class PodExplosion:
+    def __init__(self, x, y, duration=90):
+        self.x = x
+        self.y = y
+        self.duration = duration
+        self.timer = 0
+        self.active = True
+        self.fragments = []
+        self.smoke = []
+        palette = [
+            (248, 113, 113),
+            (251, 191, 36),
+            (249, 115, 22),
+            (226, 232, 240),
+            (100, 116, 139),
+        ]
+        for i in range(24):
+            angle = (math.pi * 2 * i / 24) + random.uniform(-0.18, 0.18)
+            speed = random.uniform(4.0, 11.5)
+            self.fragments.append({
+                "angle": angle,
+                "speed": speed,
+                "size": random.randint(4, 11),
+                "spin": random.uniform(-0.22, 0.22),
+                "color": random.choice(palette),
+                "delay": random.randint(0, 8),
+            })
+        for _ in range(16):
+            self.smoke.append({
+                "angle": random.uniform(0, math.pi * 2),
+                "speed": random.uniform(1.1, 3.8),
+                "size": random.randint(14, 34),
+                "delay": random.randint(8, 24),
+            })
+
+    def update(self):
+        self.timer += 1
+        if self.timer >= self.duration:
+            self.active = False
+
+    def draw(self, screen):
+        if not self.active:
+            return
+
+        progress = self.timer / self.duration
+        burst_alpha = max(0, int(255 * (1 - progress)))
+        core_radius = int(16 + math.sin(min(1, progress * 2.4) * math.pi) * 58)
+        glow_radius = int(52 + progress * 130)
+
+        glow = pygame.Surface((glow_radius * 2 + 8, glow_radius * 2 + 8), pygame.SRCALPHA)
+        pygame.draw.circle(glow, (248, 113, 113, max(0, burst_alpha // 5)), (glow_radius + 4, glow_radius + 4), glow_radius)
+        pygame.draw.circle(glow, (251, 191, 36, max(0, burst_alpha // 3)), (glow_radius + 4, glow_radius + 4), max(4, core_radius))
+        pygame.draw.circle(glow, (255, 255, 255, max(0, burst_alpha // 2)), (glow_radius + 4, glow_radius + 4), max(2, core_radius // 3))
+        screen.blit(glow, (int(self.x - glow_radius - 4), int(self.y - glow_radius - 4)))
+
+        ring_radius = int(28 + progress * 240)
+        ring_alpha = max(0, int(190 * (1 - progress)))
+        if ring_alpha > 0:
+            ring = pygame.Surface((ring_radius * 2 + 10, ring_radius * 2 + 10), pygame.SRCALPHA)
+            pygame.draw.circle(ring, (255, 255, 255, ring_alpha), (ring_radius + 5, ring_radius + 5), ring_radius, 4)
+            pygame.draw.circle(ring, (248, 113, 113, ring_alpha // 2), (ring_radius + 5, ring_radius + 5), max(4, ring_radius - 10), 3)
+            screen.blit(ring, (int(self.x - ring_radius - 5), int(self.y - ring_radius - 5)))
+
+        for puff in self.smoke:
+            age = self.timer - puff["delay"]
+            if age <= 0:
+                continue
+            puff_progress = min(1, age / max(1, self.duration - puff["delay"]))
+            px = self.x + math.cos(puff["angle"]) * puff["speed"] * age
+            py = self.y + math.sin(puff["angle"]) * puff["speed"] * age - puff_progress * 18
+            radius = int(puff["size"] * (0.8 + puff_progress * 1.8))
+            alpha = max(0, int(120 * (1 - puff_progress)))
+            smoke_surf = pygame.Surface((radius * 2 + 4, radius * 2 + 4), pygame.SRCALPHA)
+            pygame.draw.circle(smoke_surf, (71, 85, 105, alpha), (radius + 2, radius + 2), radius)
+            screen.blit(smoke_surf, (int(px - radius - 2), int(py - radius - 2)))
+
+        for fragment in self.fragments:
+            age = self.timer - fragment["delay"]
+            if age <= 0:
+                continue
+            frag_progress = min(1, age / max(1, self.duration - fragment["delay"]))
+            distance = fragment["speed"] * age
+            px = self.x + math.cos(fragment["angle"]) * distance
+            py = self.y + math.sin(fragment["angle"]) * distance + frag_progress * 42
+            size = fragment["size"]
+            alpha = max(0, int(240 * (1 - frag_progress)))
+            color = (*fragment["color"], alpha)
+            tail_x = self.x + math.cos(fragment["angle"]) * max(0, distance - 24)
+            tail_y = self.y + math.sin(fragment["angle"]) * max(0, distance - 24)
+            pygame.draw.line(screen, (*fragment["color"], max(0, alpha // 2)), (tail_x, tail_y), (px, py), max(2, size // 2))
+            points = []
+            rotation = fragment["angle"] + fragment["spin"] * age
+            for i in range(4):
+                corner_angle = rotation + math.pi / 2 * i + math.pi / 4
+                points.append((px + math.cos(corner_angle) * size, py + math.sin(corner_angle) * size))
+            frag_surf = pygame.Surface((size * 4, size * 4), pygame.SRCALPHA)
+            local_points = [(p[0] - px + size * 2, p[1] - py + size * 2) for p in points]
+            pygame.draw.polygon(frag_surf, color, local_points)
+            pygame.draw.polygon(frag_surf, (255, 255, 255, max(0, alpha // 2)), local_points, 1)
+            screen.blit(frag_surf, (int(px - size * 2), int(py - size * 2)))
+
+
+class SoundManager:
+    def __init__(self):
+        self.enabled = pygame.mixer.get_init() is not None
+        self.sounds = {}
+        self.current_bgm = None
+        if not self.enabled:
+            return
+        
+        self.sound_paths = {
+            'button_hover': os.path.join('sounds', 'button_hover.wav'),
+            'button_press': os.path.join('sounds', 'button_press.wav'),
+            'item_get': os.path.join('sounds', 'item_get.wav'),
+            'speed_up': os.path.join('sounds', 'speed_up.wav'),
+            'obstacle_hit': os.path.join('sounds', 'obstacle_hit.wav'),
+            'high_score': os.path.join('sounds', 'high_score.wav'),
+        }
+        self.bgm_paths = {
+            GameState.START: os.path.join('sounds', 'title_bgm.wav'),
+            'game_intro': os.path.join('sounds', 'game_bgm_intro.wav'),
+            'game_climax': os.path.join('sounds', 'game_bgm.wav'),
+            GameState.RESULT: os.path.join('sounds', 'result_bgm.wav'),
+        }
+        
+        for name, path in self.sound_paths.items():
+            try:
+                sound = pygame.mixer.Sound(path)
+                sound.set_volume(0.65)
+                self.sounds[name] = sound
+            except (pygame.error, FileNotFoundError, OSError):
+                pass
+    
+    def play(self, name):
+        if not self.enabled:
+            return
+        sound = self.sounds.get(name)
+        if sound:
+            sound.play()
+    
+    def update_bgm(self, state, score=0):
+        if not self.enabled:
+            return
+        bgm_state = GameState.PLAYING if state == GameState.PAUSED else state
+        if bgm_state == GameState.PLAYING:
+            path = self.bgm_paths['game_climax'] if score >= 2000 else self.bgm_paths['game_intro']
+        else:
+            path = self.bgm_paths.get(bgm_state)
+        if not path or path == self.current_bgm:
+            return
+        try:
+            pygame.mixer.music.load(path)
+            pygame.mixer.music.set_volume(0.38)
+            pygame.mixer.music.play(-1)
+            self.current_bgm = path
+        except (pygame.error, FileNotFoundError, OSError):
+            self.current_bgm = None
+
 # ゲームクラス
 class Game:
     def __init__(self):
         self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
         pygame.display.set_caption("yokero")
+        self.button_surface_cache = {}
+        self.window_surface_cache = {}
+        
+        # ウィンドウのファビコンを設定
+        try:
+            icon_image = pygame.image.load("images/pod.png").convert_alpha()
+            original_width = icon_image.get_width()
+            original_height = icon_image.get_height()
+            aspect_ratio = original_width / original_height
+            
+            # 全体が収まるギリギリまで拡大（256x256を最大サイズとして、アスペクト比を保つ）
+            max_size = 256
+            if aspect_ratio >= 1:
+                # 横長の場合：幅を最大サイズに
+                icon_width = max_size
+                icon_height = int(max_size / aspect_ratio)
+            else:
+                # 縦長の場合：高さを最大サイズに
+                icon_height = max_size
+                icon_width = int(max_size * aspect_ratio)
+            
+            icon_image = pygame.transform.scale(icon_image, (icon_width, icon_height))
+            pygame.display.set_icon(icon_image)
+        except (pygame.error, FileNotFoundError, OSError):
+            # アイコンが見つからない場合はスキップ
+            pass
+        
         self.clock = pygame.time.Clock()
         self.state = GameState.START
+        self.sound_manager = SoundManager()
+        self.button_sound_states = {}
         self.player = Player()
         self.obstacles: List[Obstacle] = []
         self.items: List[Item] = []
         self.effects: List[Effect] = []
+        self.anime_bursts: List[AnimeBurst] = []
+        self.pod_explosions: List[PodExplosion] = []
         self.score_manager = ScoreManager()
         
         # パーティクルシステムと画面エフェクト
         self.particle_system = ParticleSystem()
         self.screen_shake = ScreenShake()
+        self.wind_effect = WindEffect()
         self.flash_alpha = 0  # フラッシュエフェクト用
         self.game_over_effect_timer = 0  # ゲームオーバー演出のタイマー
         
@@ -910,6 +1558,9 @@ class Game:
         self.obstacle_count = 0
         self.obstacle_spawn_count = 1  # 一度に生成する障害物の数
         
+        # 確率ベースランダム出現モード（最初から完全無秩序）
+        # 時間経過とともに確率が上昇する
+        
         # アイテム効果（10秒 = 60FPS * 10 = 600フレーム）
         item_effect_duration = 600  # 10秒
         self.item_effects = {
@@ -922,15 +1573,29 @@ class Game:
         # スコアタイマー
         self.score_timer = 0
         
-        # 背景Surfaceをキャッシュ（パフォーマンス向上）
+        # 背景Surfaceをキャッシュ（パフォーマンス向上）- 使用しない（GameBackgroundを使用）
         self.bg_surface = None
-        self._create_bg_surface()
+        # self._create_bg_surface()  # GameBackgroundを使用するため無効化
         
         # タイトル画面専用の背景
         self.title_background = TitleBackground()
         
+        # ゲーム画面専用の背景
+        self.game_background = GameBackground()
+        
+        # 遷移アニメーション
+        self.is_transitioning = False
+        self.transition_duration = 0
+        self.transition_alpha = 0
+        self.transition_max_duration = 50  # シャッター演出を見せるため少し長めにする
+        
         # タイトル画面のウインドウ表示状態
         self.show_window = None  # None, 'scores', 'instructions'
+        
+        # キーボード操作用の選択インデックス
+        self.start_screen_selection = 0  # タイトル画面の選択（0-3）
+        self.paused_screen_selection = 0  # 一時停止画面の選択（0-1）
+        self.sound_manager.update_bgm(self.state, self.score)
     
     def _create_bg_surface(self):
         """背景Surfaceを作成（一度だけ）"""
@@ -943,11 +1608,22 @@ class Game:
             pygame.draw.line(self.bg_surface, (r, g, b), (0, i), (SCREEN_WIDTH, i))
         
     def handle_start_screen(self, event):
+        # 遷移アニメーション中は処理をスキップ
+        if self.is_transitioning:
+            return True
+        
         # ウインドウが開いている場合の処理
         if self.show_window:
-            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-                self.show_window = None
-                return True
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    self.show_window = None
+                    self.sound_manager.play('button_press')
+                    return True
+                elif event.key == pygame.K_RETURN or event.key == pygame.K_SPACE:
+                    # エンターキーまたはスペースキーで閉じる
+                    self.show_window = None
+                    self.sound_manager.play('button_press')
+                    return True
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 mouse_x, mouse_y = pygame.mouse.get_pos()
                 window_width = int(600)
@@ -958,32 +1634,71 @@ class Game:
                 # 閉じるボタンをクリックした場合
                 if close_button_rect.collidepoint(mouse_x, mouse_y):
                     self.show_window = None
+                    self.sound_manager.play('button_press')
                     return True
                 # ウインドウ外をクリックしたら閉じる
                 elif not (window_x <= mouse_x <= window_x + window_width and window_y <= mouse_y <= window_y + window_height):
                     self.show_window = None
+                    self.sound_manager.play('button_press')
                     return True
             return True
         
-        # 通常のボタン処理
+        # キーボード操作
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_UP:
+                # 上キーで選択を上に移動
+                self.start_screen_selection = (self.start_screen_selection - 1) % 4
+            elif event.key == pygame.K_DOWN:
+                # 下キーで選択を下に移動
+                self.start_screen_selection = (self.start_screen_selection + 1) % 4
+            elif event.key == pygame.K_RETURN or event.key == pygame.K_SPACE:
+                # エンターキーまたはスペースキーで決定
+                self.sound_manager.play('button_press')
+                if self.start_screen_selection == 0:
+                    # ゲームスタート
+                    self.title_background.start_escape_sequence()
+                    self.is_transitioning = True
+                    self.transition_duration = 0
+                    self.transition_alpha = 0
+                elif self.start_screen_selection == 1:
+                    # スコア
+                    self.show_window = 'scores'
+                elif self.start_screen_selection == 2:
+                    # 説明
+                    self.show_window = 'instructions'
+                elif self.start_screen_selection == 3:
+                    # 終了
+                    return False
+        
+        # マウス操作
         if event.type == pygame.MOUSEBUTTONDOWN:
             mouse_x, mouse_y = pygame.mouse.get_pos()
             
             # ゲームスタートボタン
             if 450 <= mouse_x <= 750 and 280 <= mouse_y <= 330:
-                self.state = GameState.PLAYING
-                self.reset_game()
+                # 遷移アニメーションを開始
+                self.sound_manager.play('button_press')
+                self.title_background.start_escape_sequence()
+                self.is_transitioning = True
+                self.transition_duration = 0
+                self.transition_alpha = 0
+                self.start_screen_selection = 0
                 
             # スコアボタン
             elif 450 <= mouse_x <= 750 and 360 <= mouse_y <= 410:
+                self.sound_manager.play('button_press')
                 self.show_window = 'scores'
+                self.start_screen_selection = 1
                 
             # 説明ボタン
             elif 450 <= mouse_x <= 750 and 440 <= mouse_y <= 490:
+                self.sound_manager.play('button_press')
                 self.show_window = 'instructions'
+                self.start_screen_selection = 2
                 
             # 終了ボタン
             elif 450 <= mouse_x <= 750 and 520 <= mouse_y <= 570:
+                self.sound_manager.play('button_press')
                 return False
                 
         return True
@@ -993,8 +1708,10 @@ class Game:
             if event.key == pygame.K_SPACE and not self.game_started:
                 self.game_started = True
                 self.effects.append(Effect("Go!!!", SCREEN_WIDTH // 2 - 100, SCREEN_HEIGHT // 2, 90, color=YELLOW))
+                self.anime_bursts.append(AnimeBurst("start", SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2, (56, 189, 248), duration=44))
                 # 開始時のパーティクルエフェクト
                 self.particle_system.add_explosion(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2, YELLOW, count=50, speed=10)
+                self.wind_effect.start(duration=70, density=1.4)
             elif event.key == pygame.K_ESCAPE and self.game_started:
                 self.state = GameState.PAUSED
             # キー状態を更新
@@ -1008,9 +1725,22 @@ class Game:
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
                 self.state = GameState.PLAYING
-            elif event.key == pygame.K_RETURN:
-                self.state = GameState.START
-                self.reset_game()
+            elif event.key == pygame.K_UP:
+                # 上キーで選択を上に移動
+                self.paused_screen_selection = (self.paused_screen_selection - 1) % 2
+            elif event.key == pygame.K_DOWN:
+                # 下キーで選択を下に移動
+                self.paused_screen_selection = (self.paused_screen_selection + 1) % 2
+            elif event.key == pygame.K_RETURN or event.key == pygame.K_SPACE:
+                # エンターキーまたはスペースキーで決定
+                self.sound_manager.play('button_press')
+                if self.paused_screen_selection == 0:
+                    # 再開
+                    self.state = GameState.PLAYING
+                elif self.paused_screen_selection == 1:
+                    # ゲーム終了
+                    self.state = GameState.START
+                    self.reset_game()
         elif event.type == pygame.MOUSEBUTTONDOWN:
             mouse_x, mouse_y = pygame.mouse.get_pos()
             
@@ -1020,19 +1750,25 @@ class Game:
             
             # 再開ボタン
             if box_x + 50 <= mouse_x <= box_x + box_width - 50 and box_y + 120 <= mouse_y <= box_y + 165:
+                self.sound_manager.play('button_press')
                 self.state = GameState.PLAYING
+                self.paused_screen_selection = 0
                 
             # ゲーム終了ボタン
             elif box_x + 50 <= mouse_x <= box_x + box_width - 50 and box_y + 180 <= mouse_y <= box_y + 225:
+                self.sound_manager.play('button_press')
                 self.state = GameState.START
                 self.reset_game()
+                self.paused_screen_selection = 1
                 
     def handle_result_screen(self, event):
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_RETURN:
+                self.sound_manager.play('button_press')
                 self.state = GameState.PLAYING
                 self.reset_game()
             elif event.key == pygame.K_ESCAPE:
+                self.sound_manager.play('button_press')
                 self.state = GameState.START
                 self.reset_game()
         elif event.type == pygame.MOUSEBUTTONDOWN:
@@ -1040,16 +1776,19 @@ class Game:
             
             # もう一度遊ぶ
             if 450 <= mouse_x <= 750 and 380 <= mouse_y <= 430:
+                self.sound_manager.play('button_press')
                 self.state = GameState.PLAYING
                 self.reset_game()
                 
             # タイトルに戻る
             elif 450 <= mouse_x <= 750 and 450 <= mouse_y <= 500:
+                self.sound_manager.play('button_press')
                 self.state = GameState.START
                 self.reset_game()
                 
             # ゲーム終了
             elif 450 <= mouse_x <= 750 and 520 <= mouse_y <= 570:
+                self.sound_manager.play('button_press')
                 return False
                 
         return True
@@ -1059,6 +1798,8 @@ class Game:
         self.obstacles = []
         self.items = []
         self.effects = []
+        self.anime_bursts = []
+        self.pod_explosions = []
         self.particle_system = ParticleSystem()
         self.screen_shake = ScreenShake()
         self.wind_effect = WindEffect()
@@ -1079,13 +1820,20 @@ class Game:
         self.obstacle_spawn_count = 1
         self.score_timer = 0
         
+        # 確率ベースランダム出現モードはリセット不要（常に有効）
+        
         # アイテム効果をリセット
         for effect in self.item_effects:
             self.item_effects[effect]['active'] = False
             self.item_effects[effect]['timer'] = 0
+        
+        self.title_background.reset_escape_sequence()
             
     def spawn_obstacle(self):
-        """障害物を生成（複数生成可能、バリエーションあり）"""
+        """障害物を生成（複数生成可能、バリエーションあり、必ず隙間を確保）"""
+        # プレイヤー1.3人分の隙間を確保（60 * 1.3 = 78ピクセル）
+        required_gap = int(self.player.base_height * 1.3)
+        
         obstacle_types = [
             # タイプ1: 縦長の長方形（従来型）
             {'width': 40, 'height_range': (80, 200)},
@@ -1099,15 +1847,194 @@ class Game:
             {'width': 50, 'height_range': (50, 50)},
         ]
         
+        # 現在の障害物の位置を取得（同じX座標付近の障害物を考慮）
+        current_obstacles = [obs for obs in self.obstacles if obs.x > SCREEN_WIDTH - 100]
+        
         for _ in range(self.obstacle_spawn_count):
             # ランダムにタイプを選択
             obstacle_type = random.choice(obstacle_types)
             width = obstacle_type['width']
             min_height, max_height = obstacle_type['height_range']
             height = random.randint(min_height, max_height)
-            y = random.randint(0, SCREEN_HEIGHT - height)
+            
+            # 隙間を確保しながら障害物を配置
+            y = self._find_valid_position(height, required_gap, current_obstacles)
+            
             obstacle = Obstacle(SCREEN_WIDTH, y, width, height, self.obstacle_speed)
             self.obstacles.append(obstacle)
+            current_obstacles.append(obstacle)
+    
+    def _find_valid_position(self, obstacle_height, required_gap, existing_obstacles):
+        """隙間を確保できる位置を見つける"""
+        max_attempts = 50  # 最大試行回数
+        
+        for attempt in range(max_attempts):
+            # ランダムな位置を試す
+            y = random.randint(0, SCREEN_HEIGHT - obstacle_height)
+            obstacle_top = y
+            obstacle_bottom = y + obstacle_height
+            
+            # 既存の障害物との重複をチェック
+            overlaps = False
+            for existing in existing_obstacles:
+                existing_top = existing.y
+                existing_bottom = existing.y + existing.height
+                
+                # 障害物が重なっているかチェック
+                if not (obstacle_bottom < existing_top or obstacle_top > existing_bottom):
+                    overlaps = True
+                    break
+            
+            if not overlaps:
+                # 隙間が確保できているかチェック
+                # 画面全体をスキャンして、required_gap以上の隙間があるか確認
+                if self._has_sufficient_gap(obstacle_top, obstacle_bottom, required_gap, existing_obstacles):
+                    return y
+        
+        # ランダム配置で見つからない場合、隙間を確保できる位置を探す
+        return self._find_gap_position(obstacle_height, required_gap, existing_obstacles)
+    
+    def _has_sufficient_gap(self, obstacle_top, obstacle_bottom, required_gap, existing_obstacles):
+        """指定された障害物を配置しても、required_gap以上の隙間が残るかチェック"""
+        # すべての障害物（既存 + 新しい）の位置を取得
+        all_obstacles = existing_obstacles.copy()
+        all_obstacles.append(type('obj', (object,), {'y': obstacle_top, 'height': obstacle_bottom - obstacle_top})())
+        
+        # 画面を縦方向にスキャンして隙間を探す
+        covered_ranges = []
+        for obs in all_obstacles:
+            covered_ranges.append((obs.y, obs.y + obs.height))
+        
+        # 隙間を見つける
+        covered_ranges.sort(key=lambda x: x[0])
+        
+        # 画面の上端から最初の障害物までの隙間
+        if covered_ranges:
+            first_gap = covered_ranges[0][0]
+            if first_gap >= required_gap:
+                return True
+        
+        # 障害物間の隙間
+        for i in range(len(covered_ranges) - 1):
+            gap = covered_ranges[i + 1][0] - covered_ranges[i][1]
+            if gap >= required_gap:
+                return True
+        
+        # 最後の障害物から画面の下端までの隙間
+        if covered_ranges:
+            last_gap = SCREEN_HEIGHT - covered_ranges[-1][1]
+            if last_gap >= required_gap:
+                return True
+        else:
+            # 障害物がない場合、画面全体が隙間
+            if SCREEN_HEIGHT >= required_gap:
+                return True
+        
+        return False
+    
+    def _find_gap_position(self, obstacle_height, required_gap, existing_obstacles):
+        """隙間を確保できる位置を積極的に探す"""
+        # 既存の障害物の位置を取得してソート
+        covered_ranges = []
+        for obs in existing_obstacles:
+            covered_ranges.append((obs.y, obs.y + obs.height))
+        covered_ranges.sort(key=lambda x: x[0])
+        
+        # 画面の上端から最初の障害物までの隙間をチェック
+        if not covered_ranges or covered_ranges[0][0] >= required_gap + obstacle_height:
+            # 上端に配置できる
+            return 0
+        
+        # 障害物間の隙間をチェック
+        for i in range(len(covered_ranges) - 1):
+            gap_start = covered_ranges[i][1]
+            gap_end = covered_ranges[i + 1][0]
+            gap_size = gap_end - gap_start
+            
+            if gap_size >= required_gap + obstacle_height:
+                # この隙間に配置できる
+                return gap_start
+        
+        # 最後の障害物から画面の下端までの隙間をチェック
+        if covered_ranges:
+            gap_start = covered_ranges[-1][1]
+            gap_end = SCREEN_HEIGHT
+            gap_size = gap_end - gap_start
+            
+            if gap_size >= required_gap + obstacle_height:
+                # この隙間に配置できる
+                return gap_start
+        
+        # どうしても見つからない場合、画面の中央付近に配置（最後の手段）
+        return max(0, SCREEN_HEIGHT // 2 - obstacle_height // 2)
+    
+    def get_spawn_probability(self, game_time):
+        """時間経過とともに確率を上昇させる"""
+        game_seconds = game_time / 60.0
+        
+        # 段階定義: (開始時間, 終了時間, 開始確率, 終了確率)
+        stages = [
+            (0, 10, 0.002, 0.005),    
+            (10, 40, 0.008, 0.01),    
+            (40, 70, 0.016, 0.02),    
+            (70, 90, 0.025, 0.03),   
+            (90, 120, 0.05, 0.055),  
+        ]
+        
+        # 該当する段階を見つけて線形補間
+        for start_time, end_time, start_prob, end_prob in stages:
+            if start_time <= game_seconds < end_time:
+                progress = (game_seconds - start_time) / (end_time - start_time)
+                return start_prob + (end_prob - start_prob) * progress
+        
+        return 0.1
+    
+    def get_spawn_count_weights(self, game_time):
+        """時間経過とともに生成個数の重みを変化させる"""
+        # ゲーム時間（フレーム）を秒に変換
+        game_seconds = game_time / 60.0
+        
+        # 時間経過とともに、0個の確率を下げ、2個の確率を上げる
+        if game_seconds < 60:
+            # 0-60秒: 0個(30%), 1個(60%), 2個(10%)
+            return [30, 60, 10]
+        elif game_seconds < 120:
+            # 60-120秒: 0個(20%), 1個(60%), 2個(20%)
+            # 線形補間
+            progress = (game_seconds - 60) / 60.0
+            weight_0 = int(30 - 10 * progress)
+            weight_2 = int(10 + 10 * progress)
+            return [weight_0, 60, weight_2]
+        else:
+            # 120秒以降: 0個(10%), 1個(60%), 2個(30%)
+            return [10, 60, 30]
+    
+    def spawn_random_obstacle(self):
+        """完全無秩序ランダム出現モード用：1個ずつランダムに生成"""
+        obstacle_types = [
+            # タイプ1: 縦長の長方形（従来型）
+            {'width': 40, 'height_range': (80, 200)},
+            # タイプ2: 正方形
+            {'width': 60, 'height_range': (60, 60)},
+            # タイプ3: 横長の長方形
+            {'width': 80, 'height_range': (40, 60)},
+            # タイプ4: 細長い縦長
+            {'width': 30, 'height_range': (100, 180)},
+            # タイプ5: 中サイズの正方形
+            {'width': 50, 'height_range': (50, 50)},
+        ]
+        
+        # ランダムにタイプを選択
+        obstacle_type = random.choice(obstacle_types)
+        width = obstacle_type['width']
+        min_height, max_height = obstacle_type['height_range']
+        height = random.randint(min_height, max_height)
+        
+        # 完全ランダムな位置に配置（隙間確保は最小限、画面内であればOK）
+        y = random.randint(0, SCREEN_HEIGHT - height)
+        
+        obstacle = Obstacle(SCREEN_WIDTH, y, width, height, self.obstacle_speed)
+        self.obstacles.append(obstacle)
         
     def spawn_item(self):
         item_types = ['speed', 'shrink', 'obstacle_shrink', 'slow']
@@ -1126,31 +2053,28 @@ class Game:
             self.game_time += 1
             self.score_timer += 1
             
+            # 背景を更新（スコア、速度、アイテム効果を渡す）
+            current_item_effect = None
+            for effect_name, effect_data in self.item_effects.items():
+                if effect_data['active'] and effect_data['timer'] < 15:  # 効果開始直後（15フレーム間）
+                    current_item_effect = effect_name
+                    break
+            self.game_background.update(self.score, self.obstacle_speed, current_item_effect)
+            
             # スコア加算（0.1秒ごと = 6フレームごと）
             if self.score_timer >= 6:
                 self.score += 1
                 self.score_timer = 0
                 
-            # 障害物の生成
-            if self.game_time - self.last_obstacle_spawn >= self.obstacle_spawn_interval:
-                self.spawn_obstacle()
-                self.last_obstacle_spawn = self.game_time
-                # 時間経過で生成間隔を短く
-                if self.obstacle_spawn_interval > 60:
-                    self.obstacle_spawn_interval -= 1
-            
-            # 時間経過で障害物の数を増やす（15秒ごと = 900フレームごと）
-            # 追加処理を3回行うと追加数を+1する
-            # カウンターの増加量は現在の追加数に応じて変わる
-            if self.game_time - self.last_obstacle_count_increase >= 300:  # 15秒ごと
-                # カウンターの増加量 = 現在の追加数
-                increment = self.obstacle_spawn_count
-                self.obstacle_increase_counter += increment
-                self.last_obstacle_count_increase = self.game_time
-                
-                # 追加処理を3回行ったら（3の倍数の時）、追加数を+1する
-                if self.obstacle_increase_counter % 3 == 0:
-                    self.obstacle_spawn_count += 1  # 追加数を+1
+            # 確率ベース完全無秩序ランダム出現モード（最初から有効）
+            # 毎フレーム、確率をチェックして障害物を生成
+            spawn_probability = self.get_spawn_probability(self.game_time)
+            if random.random() < spawn_probability:
+                # 生成個数を時間経過に応じて決定
+                weights = self.get_spawn_count_weights(self.game_time)
+                spawn_count = random.choices([0, 1, 2], weights=weights)[0]
+                for _ in range(spawn_count):
+                    self.spawn_random_obstacle()
                     
             # アイテムの生成（出現頻度を少し増やす）
             if self.game_time - self.last_item_spawn >= self.item_spawn_interval:
@@ -1170,6 +2094,7 @@ class Game:
                         obstacle.speed = self.obstacle_speed
                 # 演出
                 self.effects.append(Effect("Speed UP!!!", SCREEN_WIDTH // 2 - 150, SCREEN_HEIGHT // 2, 90, color=YELLOW))
+                self.sound_manager.play('speed_up')
                 # パーティクルエフェクト
                 self.particle_system.add_explosion(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2, YELLOW, count=30, speed=8)
                 # 風エフェクトを開始（速度に応じた密度）
@@ -1223,11 +2148,16 @@ class Game:
                 # 衝突判定
                 if self.player.get_rect().colliderect(obstacle.get_rect()):
                     # 衝突時の派手な演出を開始
-                    collision_x = obstacle.x + obstacle.width // 2
-                    collision_y = obstacle.y + obstacle.height // 2
-                    self.particle_system.add_explosion(collision_x, collision_y, WHITE, count=40, speed=8)
-                    self.screen_shake.shake(intensity=15, duration=60)  # 長めのシェイク
-                    self.flash_alpha = 200  # 強いフラッシュ
+                    player_rect = self.player.get_rect()
+                    collision_x = player_rect.centerx
+                    collision_y = player_rect.centery
+                    self.pod_explosions.append(PodExplosion(collision_x, collision_y, duration=90))
+                    self.particle_system.add_explosion(collision_x, collision_y, (248, 113, 113), count=92, speed=13)
+                    self.particle_system.add_sparkle(collision_x, collision_y, (251, 191, 36), count=34)
+                    self.anime_bursts.append(AnimeBurst("impact", collision_x, collision_y, (248, 113, 113), duration=74))
+                    self.sound_manager.play('obstacle_hit')
+                    self.screen_shake.shake(intensity=22, duration=72)  # 長めのシェイク
+                    self.flash_alpha = 240  # 強いフラッシュ
                     self.game_over_effect_timer = 90  # 1.5秒（90フレーム）の演出時間
                     # ゲームを停止（プレイヤーと障害物の移動を停止）
                     self.game_started = False
@@ -1251,9 +2181,12 @@ class Game:
                         # 派手な演出
                         item_x = item.x + item.width // 2
                         item_y = item.y + item.height // 2
-                        self.particle_system.add_explosion(item_x, item_y, item.color, count=25, speed=6)
-                        self.particle_system.add_sparkle(item_x, item_y, item.color, count=15)
-                        self.flash_alpha = 100  # フラッシュエフェクト
+                        self.sound_manager.play('item_get')
+                        self.particle_system.add_explosion(item_x, item_y, item.color, count=42, speed=9)
+                        self.particle_system.add_sparkle(item_x, item_y, item.color, count=28)
+                        self.anime_bursts.append(AnimeBurst("item", item_x, item_y, item.color, duration=44))
+                        self.flash_alpha = 130  # フラッシュエフェクト
+                        self.screen_shake.shake(intensity=4, duration=12)
                         
                         # スコア加算エフェクト
                         self.effects.append(Effect("+100", item_x, item_y, duration=40, color=item.color))
@@ -1265,6 +2198,16 @@ class Game:
             effect.update()
             if not effect.active:
                 self.effects.remove(effect)
+        
+        for burst in self.anime_bursts[:]:
+            burst.update()
+            if not burst.active:
+                self.anime_bursts.remove(burst)
+
+        for explosion in self.pod_explosions[:]:
+            explosion.update()
+            if not explosion.active:
+                self.pod_explosions.remove(explosion)
         
         # パーティクルシステムの更新
         self.particle_system.update()
@@ -1291,6 +2234,8 @@ class Game:
         if is_new_high:
             self.score_manager.save_score(self.score)
             self.effects.append(Effect("NEW HIGH SCORE!!!", SCREEN_WIDTH // 2 - 200, 200, 180, color=YELLOW))
+            self.anime_bursts.append(AnimeBurst("highscore", SCREEN_WIDTH // 2, 140, (251, 191, 36), duration=180, text="NEW HIGH SCORE!!!"))
+            self.sound_manager.play('high_score')
             # ハイスコア更新時の派手な演出
             self.particle_system.add_explosion(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2, YELLOW, count=60, speed=12)
             self.particle_system.add_sparkle(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2, YELLOW, count=30)
@@ -1368,217 +2313,165 @@ class Game:
                 pygame.draw.arc(surface, border_color, (x + w - radius * 2, y + h - radius * 2, radius * 2, radius * 2), 3 * math.pi / 2, 2 * math.pi, border_width)
     
     def draw_button(self, x, y, width, height, text, font, hover=False, clicked=False):
-        """かっこいいボタンを描画（グラデーション、影、ニューモーフィズム、アニメーション）"""
-        # アニメーション効果
-        scale = 1.05 if hover else 1.0
+        """脱出ポッド端末風のボタンを描画（背景はキャッシュ）"""
+        state = "clicked" if clicked else "hover" if hover else "normal"
+        scale = 1.02 if hover else 1.0
         if clicked:
-            scale = 0.98  # 押し込み感
-            y_offset = 2
-        else:
-            y_offset = -2 if hover else 0  # 浮き上がり効果
-        
-        # スケール適用
+            scale = 0.985
         scaled_width = int(width * scale)
         scaled_height = int(height * scale)
         scaled_x = x + (width - scaled_width) // 2
-        scaled_y = y + (height - scaled_height) // 2 + y_offset
+        scaled_y = y + (height - scaled_height) // 2 + (2 if clicked else -1 if hover else 0)
         
-        # 角丸の半径
-        radius = 12
+        button_key = (x, y, width, height, text)
+        previous_state = self.button_sound_states.get(button_key, (False, False))
+        if hover and not previous_state[0]:
+            self.sound_manager.play('button_hover')
+        self.button_sound_states[button_key] = (hover, clicked)
         
-        # 1. ドロップシャドウ（複数層、ぼかし影、浮き上がり効果）
-        shadow_offset = 4 if hover else 3
-        shadow_layers = 5
-        for i in range(shadow_layers):
-            shadow_alpha = 30 - i * 5
-            shadow_offset_i = shadow_offset + i
-            shadow_rect = (scaled_x + shadow_offset_i, scaled_y + shadow_offset_i, 
-                          scaled_width, scaled_height)
-            shadow_surf = pygame.Surface((scaled_width + shadow_offset_i * 2, 
-                                         scaled_height + shadow_offset_i * 2), pygame.SRCALPHA)
-            self.draw_rounded_rect(shadow_surf, 
-                                 (shadow_offset_i, shadow_offset_i, scaled_width, scaled_height),
-                                 (0, 0, 0, shadow_alpha), radius=radius)
-            self.screen.blit(shadow_surf, (scaled_x - shadow_offset_i, scaled_y - shadow_offset_i))
-        
-        # 2. ニューモーフィズム効果（立体感のある影とハイライト）
-        if not hover and not clicked:
-            # 外側の影（暗い）
-            outer_shadow_rect = (scaled_x - 2, scaled_y - 2, scaled_width + 4, scaled_height + 4)
-            shadow_surf = pygame.Surface((scaled_width + 4, scaled_height + 4), pygame.SRCALPHA)
-            self.draw_rounded_rect(shadow_surf, (2, 2, scaled_width, scaled_height),
-                                 (0, 0, 0, 40), radius=radius + 2)
-            self.screen.blit(shadow_surf, (scaled_x - 2, scaled_y - 2))
+        cache_key = (scaled_width, scaled_height, state)
+        button_surf = self.button_surface_cache.get(cache_key)
+        if button_surf is None:
+            button_surf = pygame.Surface((scaled_width, scaled_height), pygame.SRCALPHA)
+            cut = max(10, min(18, scaled_height // 3))
+            body = [
+                (cut, 0),
+                (scaled_width - 1, 0),
+                (scaled_width - 1, scaled_height - cut),
+                (scaled_width - cut, scaled_height - 1),
+                (0, scaled_height - 1),
+                (0, cut),
+            ]
+            if state == "hover":
+                top_color = (22, 57, 83, 238)
+                bottom_color = (8, 18, 32, 242)
+                border_color = (125, 211, 252)
+                accent_color = (248, 113, 113)
+                glow_alpha = 76
+            elif state == "clicked":
+                top_color = (14, 23, 38, 245)
+                bottom_color = (5, 10, 20, 248)
+                border_color = (248, 113, 113)
+                accent_color = (251, 191, 36)
+                glow_alpha = 45
+            else:
+                top_color = (16, 30, 48, 228)
+                bottom_color = (5, 11, 23, 236)
+                border_color = (94, 116, 142)
+                accent_color = (56, 189, 248)
+                glow_alpha = 32
             
-            # 内側のハイライト（明るい）
-            highlight_rect = (scaled_x + 2, scaled_y + 2, scaled_width - 4, scaled_height - 4)
-            highlight_surf = pygame.Surface((scaled_width, scaled_height), pygame.SRCALPHA)
-            self.draw_rounded_rect(highlight_surf, (0, 0, scaled_width - 4, scaled_height - 4),
-                                  (255, 255, 255, 30), radius=radius - 2)
-            self.screen.blit(highlight_surf, (scaled_x + 2, scaled_y + 2))
+            glow = pygame.Surface((scaled_width, scaled_height), pygame.SRCALPHA)
+            pygame.draw.polygon(glow, (*border_color, glow_alpha), body)
+            button_surf.blit(glow, (0, 0))
+            
+            body_surf = pygame.Surface((scaled_width, scaled_height), pygame.SRCALPHA)
+            for py in range(scaled_height):
+                ratio = py / max(1, scaled_height - 1)
+                r = int(top_color[0] * (1 - ratio) + bottom_color[0] * ratio)
+                g = int(top_color[1] * (1 - ratio) + bottom_color[1] * ratio)
+                b = int(top_color[2] * (1 - ratio) + bottom_color[2] * ratio)
+                a = int(top_color[3] * (1 - ratio) + bottom_color[3] * ratio)
+                pygame.draw.line(body_surf, (r, g, b, a), (0, py), (scaled_width, py))
+            mask = pygame.Surface((scaled_width, scaled_height), pygame.SRCALPHA)
+            pygame.draw.polygon(mask, (255, 255, 255, 255), body)
+            body_surf.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            button_surf.blit(body_surf, (0, 0))
+            
+            pygame.draw.polygon(button_surf, border_color, body, 2)
+            pygame.draw.line(button_surf, accent_color, (cut + 6, 5), (scaled_width - 16, 5), 2)
+            pygame.draw.line(button_surf, accent_color, (10, scaled_height - 7), (scaled_width // 3, scaled_height - 7), 2)
+            pygame.draw.rect(button_surf, (*accent_color, 110), (scaled_width - 28, 10, 12, scaled_height - 20))
+            for px in range(cut + 14, scaled_width - 42, 22):
+                pygame.draw.line(button_surf, (148, 163, 184, 35), (px, 12), (px + 9, scaled_height - 12), 1)
+            
+            self.button_surface_cache[cache_key] = button_surf
         
-        # 3. グラデーション背景（垂直グラデーション、複数色）
-        button_surf = pygame.Surface((scaled_width, scaled_height), pygame.SRCALPHA)
-        if hover:
-            # ホバー時：より明るいグラデーション
-            color1 = BUTTON_HOVER_START
-            color2 = BUTTON_HOVER_END
-            # 中間色を追加（3色グラデーション）
-            color_mid = tuple((c1 + c2) // 2 for c1, c2 in zip(color1, color2))
-            # 上半分
-            for i in range(scaled_height // 2):
-                ratio = i / (scaled_height // 2)
-                r = int(color1[0] * (1 - ratio) + color_mid[0] * ratio)
-                g = int(color1[1] * (1 - ratio) + color_mid[1] * ratio)
-                b = int(color1[2] * (1 - ratio) + color_mid[2] * ratio)
-                pygame.draw.line(button_surf, (r, g, b), (0, i), (scaled_width, i))
-            # 下半分
-            for i in range(scaled_height // 2, scaled_height):
-                ratio = (i - scaled_height // 2) / (scaled_height // 2)
-                r = int(color_mid[0] * (1 - ratio) + color2[0] * ratio)
-                g = int(color_mid[1] * (1 - ratio) + color2[1] * ratio)
-                b = int(color_mid[2] * (1 - ratio) + color2[2] * ratio)
-                pygame.draw.line(button_surf, (r, g, b), (0, i), (scaled_width, i))
-        else:
-            # 通常時：2色グラデーション
-            color1 = BUTTON_BLUE_START
-            color2 = BUTTON_BLUE_END
-            for i in range(scaled_height):
-                ratio = i / scaled_height
-                r = int(color1[0] * (1 - ratio) + color2[0] * ratio)
-                g = int(color1[1] * (1 - ratio) + color2[1] * ratio)
-                b = int(color1[2] * (1 - ratio) + color2[2] * ratio)
-                pygame.draw.line(button_surf, (r, g, b), (0, i), (scaled_width, i))
-        
-        # 角丸矩形のマスクを作成して適用（pygameにはborder_radiusがないので手動で実装）
-        mask = pygame.Surface((scaled_width, scaled_height), pygame.SRCALPHA)
-        # 角丸矩形のマスクを手動で描画
-        # メインの矩形
-        pygame.draw.rect(mask, (255, 255, 255, 255), (radius, 0, scaled_width - radius * 2, scaled_height))
-        pygame.draw.rect(mask, (255, 255, 255, 255), (0, radius, scaled_width, scaled_height - radius * 2))
-        # 角の円
-        if radius > 0:
-            pygame.draw.circle(mask, (255, 255, 255, 255), (radius, radius), radius)
-            pygame.draw.circle(mask, (255, 255, 255, 255), (scaled_width - radius, radius), radius)
-            pygame.draw.circle(mask, (255, 255, 255, 255), (radius, scaled_height - radius), radius)
-            pygame.draw.circle(mask, (255, 255, 255, 255), (scaled_width - radius, scaled_height - radius), radius)
-        # マスクを適用（角丸以外を透明に）
-        button_surf.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-        
+        shadow = pygame.Surface((scaled_width, scaled_height), pygame.SRCALPHA)
+        shadow.fill((0, 0, 0, 72 if hover else 48))
+        self.screen.blit(shadow, (scaled_x + 5, scaled_y + 6))
         self.screen.blit(button_surf, (scaled_x, scaled_y))
         
-        # 4. ボーダー（グラデーション、アニメーション）
-        border_width = 2
-        if hover:
-            # ホバー時：明るいボーダー
-            border_color = tuple(min(255, c + 30) for c in BORDER_COLOR)
-        else:
-            border_color = BORDER_COLOR
-        
-        # ボーダーを描画（角丸対応）
-        border_surf = pygame.Surface((scaled_width, scaled_height), pygame.SRCALPHA)
-        # 上下の線
-        pygame.draw.line(border_surf, border_color, (radius, 0), (scaled_width - radius, 0), border_width)
-        pygame.draw.line(border_surf, border_color, (radius, scaled_height), (scaled_width - radius, scaled_height), border_width)
-        # 左右の線
-        pygame.draw.line(border_surf, border_color, (0, radius), (0, scaled_height - radius), border_width)
-        pygame.draw.line(border_surf, border_color, (scaled_width, radius), (scaled_width, scaled_height - radius), border_width)
-        # 角の円弧
-        if radius > 0:
-            pygame.draw.arc(border_surf, border_color, (0, 0, radius * 2, radius * 2), math.pi / 2, math.pi, border_width)
-            pygame.draw.arc(border_surf, border_color, (scaled_width - radius * 2, 0, radius * 2, radius * 2), 0, math.pi / 2, border_width)
-            pygame.draw.arc(border_surf, border_color, (0, scaled_height - radius * 2, radius * 2, radius * 2), math.pi, 3 * math.pi / 2, border_width)
-            pygame.draw.arc(border_surf, border_color, (scaled_width - radius * 2, scaled_height - radius * 2, radius * 2, radius * 2), 3 * math.pi / 2, 2 * math.pi, border_width)
-        self.screen.blit(border_surf, (scaled_x, scaled_y))
-        
-        # 5. 内側シャドウ（上部にハイライト、下部に影）
-        if not clicked:
-            # 上部のハイライト
-            highlight_surf = pygame.Surface((scaled_width - 4, scaled_height // 3), pygame.SRCALPHA)
-            highlight_surf.fill((255, 255, 255, 20))
-            self.screen.blit(highlight_surf, (scaled_x + 2, scaled_y + 2))
-        
-        # 6. テキスト（影付き）
         text_surface = font.render(text, True, TEXT_LIGHT)
         text_rect = text_surface.get_rect(center=(scaled_x + scaled_width // 2, 
                                                   scaled_y + scaled_height // 2))
-        # テキストの影
         shadow_text = font.render(text, True, (0, 0, 0))
-        self.screen.blit(shadow_text, (text_rect.x + 1, text_rect.y + 1))
+        self.screen.blit(shadow_text, (text_rect.x + 2, text_rect.y + 2))
+        if hover:
+            glow_text = font.render(text, True, (125, 211, 252))
+            self.screen.blit(glow_text, (text_rect.x, text_rect.y))
         self.screen.blit(text_surface, text_rect)
         
         return pygame.Rect(scaled_x, scaled_y, scaled_width, scaled_height)
     
     def draw_window(self, title, content_lines, close_button_text="閉じる"):
-        """かっこいいウインドウを描画"""
+        """宇宙船端末風のテキストウインドウを描画"""
         window_width = int(600 * 1.3)  # 780
         window_height = int(500 * 1.3)  # 650
         window_x = (SCREEN_WIDTH - window_width) // 2
         window_y = (SCREEN_HEIGHT - window_height) // 2
-        radius = 16
         
-        # 1. 背景を半透明で覆う
         overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 180))
+        overlay.fill((0, 0, 0, 198))
+        for scan_y in range(0, SCREEN_HEIGHT, 6):
+            pygame.draw.line(overlay, (56, 189, 248, 18), (0, scan_y), (SCREEN_WIDTH, scan_y), 1)
         self.screen.blit(overlay, (0, 0))
         
-        # 2. ウインドウの影（複数層）
-        shadow_layers = 8
-        for i in range(shadow_layers):
-            shadow_alpha = 40 - i * 4
-            shadow_offset = i * 2
-            shadow_surf = pygame.Surface((window_width + shadow_offset * 2, window_height + shadow_offset * 2), pygame.SRCALPHA)
-            self.draw_rounded_rect(shadow_surf, 
-                                 (shadow_offset, shadow_offset, window_width, window_height),
-                                 (0, 0, 0, shadow_alpha), radius=radius)
-            self.screen.blit(shadow_surf, (window_x - shadow_offset, window_y - shadow_offset))
+        cache_key = (window_width, window_height)
+        window_surf = self.window_surface_cache.get(cache_key)
+        if window_surf is None:
+            window_surf = pygame.Surface((window_width, window_height), pygame.SRCALPHA)
+            cut = 34
+            panel = [
+                (cut, 0),
+                (window_width - cut, 0),
+                (window_width - 1, cut),
+                (window_width - 1, window_height - cut),
+                (window_width - cut, window_height - 1),
+                (cut, window_height - 1),
+                (0, window_height - cut),
+                (0, cut),
+            ]
+            shadow_panel = [(px + 10, py + 12) for px, py in panel]
+            pygame.draw.polygon(window_surf, (0, 0, 0, 95), shadow_panel)
+            
+            body = pygame.Surface((window_width, window_height), pygame.SRCALPHA)
+            for py in range(window_height):
+                ratio = py / max(1, window_height - 1)
+                r = int(12 * (1 - ratio) + 3 * ratio)
+                g = int(23 * (1 - ratio) + 8 * ratio)
+                b = int(38 * (1 - ratio) + 18 * ratio)
+                pygame.draw.line(body, (r, g, b, 238), (0, py), (window_width, py))
+            mask = pygame.Surface((window_width, window_height), pygame.SRCALPHA)
+            pygame.draw.polygon(mask, (255, 255, 255, 255), panel)
+            body.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            window_surf.blit(body, (0, 0))
+            
+            pygame.draw.polygon(window_surf, (148, 163, 184), panel, 2)
+            pygame.draw.polygon(window_surf, (56, 189, 248, 82), panel, 5)
+            pygame.draw.line(window_surf, (248, 113, 113), (56, 72), (window_width - 56, 72), 3)
+            pygame.draw.line(window_surf, (56, 189, 248), (56, window_height - 92), (window_width - 56, window_height - 92), 2)
+            
+            for corner_x, corner_y, sx, sy in [
+                (30, 30, 1, 1),
+                (window_width - 30, 30, -1, 1),
+                (30, window_height - 30, 1, -1),
+                (window_width - 30, window_height - 30, -1, -1),
+            ]:
+                pygame.draw.line(window_surf, (251, 191, 36), (corner_x, corner_y), (corner_x + sx * 48, corner_y), 3)
+                pygame.draw.line(window_surf, (251, 191, 36), (corner_x, corner_y), (corner_x, corner_y + sy * 48), 3)
+            
+            for line_y in range(112, window_height - 112, 18):
+                pygame.draw.line(window_surf, (148, 163, 184, 20), (64, line_y), (window_width - 64, line_y), 1)
+            
+            self.window_surface_cache[cache_key] = window_surf
         
-        # 3. ウインドウの背景（グラデーション）
-        window_surf = pygame.Surface((window_width, window_height), pygame.SRCALPHA)
-        # グラデーション背景
-        color1 = (15, 23, 42)  # 暗い青
-        color2 = (2, 6, 23)  # より暗い青
-        for i in range(window_height):
-            ratio = i / window_height
-            r = int(color1[0] * (1 - ratio) + color2[0] * ratio)
-            g = int(color1[1] * (1 - ratio) + color2[1] * ratio)
-            b = int(color1[2] * (1 - ratio) + color2[2] * ratio)
-            pygame.draw.line(window_surf, (r, g, b), (0, i), (window_width, i))
-        
-        # 角丸矩形のマスクを作成
-        mask = pygame.Surface((window_width, window_height), pygame.SRCALPHA)
-        pygame.draw.rect(mask, (255, 255, 255, 255), (radius, 0, window_width - radius * 2, window_height))
-        pygame.draw.rect(mask, (255, 255, 255, 255), (0, radius, window_width, window_height - radius * 2))
-        if radius > 0:
-            pygame.draw.circle(mask, (255, 255, 255, 255), (radius, radius), radius)
-            pygame.draw.circle(mask, (255, 255, 255, 255), (window_width - radius, radius), radius)
-            pygame.draw.circle(mask, (255, 255, 255, 255), (radius, window_height - radius), radius)
-            pygame.draw.circle(mask, (255, 255, 255, 255), (window_width - radius, window_height - radius), radius)
-        window_surf.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         self.screen.blit(window_surf, (window_x, window_y))
-        
-        # 4. ボーダー（グラデーション）
-        border_width = 2
-        border_color = BORDER_COLOR
-        border_surf = pygame.Surface((window_width, window_height), pygame.SRCALPHA)
-        pygame.draw.line(border_surf, border_color, (radius, 0), (window_width - radius, 0), border_width)
-        pygame.draw.line(border_surf, border_color, (radius, window_height), (window_width - radius, window_height), border_width)
-        pygame.draw.line(border_surf, border_color, (0, radius), (0, window_height - radius), border_width)
-        pygame.draw.line(border_surf, border_color, (window_width, radius), (window_width, window_height - radius), border_width)
-        if radius > 0:
-            pygame.draw.arc(border_surf, border_color, (0, 0, radius * 2, radius * 2), math.pi / 2, math.pi, border_width)
-            pygame.draw.arc(border_surf, border_color, (window_width - radius * 2, 0, radius * 2, radius * 2), 0, math.pi / 2, border_width)
-            pygame.draw.arc(border_surf, border_color, (0, window_height - radius * 2, radius * 2, radius * 2), math.pi, 3 * math.pi / 2, border_width)
-            pygame.draw.arc(border_surf, border_color, (window_width - radius * 2, window_height - radius * 2, radius * 2, radius * 2), 3 * math.pi / 2, 2 * math.pi, border_width)
-        self.screen.blit(border_surf, (window_x, window_y))
-        
-        # 5. タイトル
+
         title_y = window_y + 40
         TextRenderer.draw_title(self.screen, title, SCREEN_WIDTH // 2, title_y, size=48, color=TEXT_LIGHT)
         
-        # 6. コンテンツ
         content_start_y = window_y + 100
-        content_font = get_japanese_font(28)
         line_index = 0
         for line in content_lines:
             if line:  # 空行はスキップ
@@ -1590,7 +2483,6 @@ class Game:
                 # 空行の場合は間隔を空ける
                 line_index += 1
         
-        # 7. 閉じるボタン
         close_button_y = window_y + window_height - 70
         close_button_font = get_japanese_font(28)
         mouse_x, mouse_y = pygame.mouse.get_pos()
@@ -1621,10 +2513,13 @@ class Game:
         
         mouse_x, mouse_y = pygame.mouse.get_pos()
         mouse_pressed = pygame.mouse.get_pressed()[0]  # 左クリック状態
-        for text, y in buttons:
-            hover = 450 <= mouse_x <= 750 and y <= mouse_y <= y + 50
-            clicked = hover and mouse_pressed
-            self.draw_button(450, y, 300, 50, text, button_font, hover, clicked)
+        if not self.is_transitioning:
+            for i, (text, y) in enumerate(buttons):
+                hover = 450 <= mouse_x <= 750 and y <= mouse_y <= y + 50
+                # キーボード選択状態も考慮
+                selected = (i == self.start_screen_selection) or hover
+                clicked = hover and mouse_pressed
+                self.draw_button(450, y, 300, 50, text, button_font, selected, clicked)
         
         # ウインドウを表示
         if self.show_window == 'scores':
@@ -1646,11 +2541,8 @@ class Game:
         # 一時的なサーフェスに描画（シェイク対応）
         temp_screen = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
         
-        # 背景を描画
-        if self.bg_surface:
-            temp_screen.blit(self.bg_surface, (0, 0))
-        else:
-            temp_screen.fill(BG_DARK)
+        # 背景を描画（GameBackgroundを使用）
+        self.game_background.draw(temp_screen)
         
         # 風エフェクトを描画（背景の上、障害物の下）
         self.wind_effect.draw(temp_screen)
@@ -1660,9 +2552,10 @@ class Game:
         
         # 障害物（グロー効果付き）
         for obstacle in self.obstacles:
-            GlowEffect.draw_glow_rect(temp_screen, 
-                                     (obstacle.x, obstacle.y, obstacle.width, obstacle.height),
-                                     obstacle.color, intensity=2)
+            if not Obstacle.panel_images:
+                GlowEffect.draw_glow_rect(temp_screen, 
+                                         (obstacle.x, obstacle.y, obstacle.width, obstacle.height),
+                                         obstacle.color, intensity=2)
             obstacle.draw(temp_screen)
         
         # アイテム（グロー効果付き）
@@ -1674,11 +2567,11 @@ class Game:
                                            item.width // 2, item.color, intensity=3)
                 item.draw(temp_screen)
         
-        # プレイヤー（グロー効果付き）
-        GlowEffect.draw_glow_rect(temp_screen,
-                                  (self.player.x, self.player.y, self.player.width, self.player.height),
-                                  self.player.color, intensity=3)
-        self.player.draw(temp_screen)
+        # プレイヤー
+        if not self.pod_explosions:
+            self.player.draw(temp_screen)
+        for explosion in self.pod_explosions:
+            explosion.draw(temp_screen)
         
         # エフェクト
         for effect in self.effects:
@@ -1694,6 +2587,9 @@ class Game:
             flash_surf.fill(WHITE)
             self.screen.blit(flash_surf, (0, 0))
         
+        for burst in self.anime_bursts:
+            burst.draw(self.screen)
+        
         # スコア表示（シェイクの影響を受けないように最後に描画、見やすく）
         TextRenderer.draw_normal(self.screen, f"スコア: {self.score}", 30, 30, 
                                size=42, color=TEXT_LIGHT, center=False)
@@ -1706,9 +2602,10 @@ class Game:
             
     def draw_paused_screen(self):
         # ゲーム画面を半透明で覆う
-        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
-        overlay.set_alpha(200)
-        overlay.fill(BG_DARKEST)
+        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 210))
+        for y in range(0, SCREEN_HEIGHT, 7):
+            pygame.draw.line(overlay, (56, 189, 248, 14), (0, y), (SCREEN_WIDTH, y), 1)
         self.screen.blit(overlay, (0, 0))
         
         # メニューボックス
@@ -1717,8 +2614,22 @@ class Game:
         box_y = (SCREEN_HEIGHT - box_height) // 2
         
         # 背景
-        pygame.draw.rect(self.screen, BG_DARK, (box_x, box_y, box_width, box_height))
-        pygame.draw.rect(self.screen, BORDER_COLOR, (box_x, box_y, box_width, box_height), 2)
+        cut = 24
+        panel = [
+            (box_x + cut, box_y),
+            (box_x + box_width - cut, box_y),
+            (box_x + box_width, box_y + cut),
+            (box_x + box_width, box_y + box_height - cut),
+            (box_x + box_width - cut, box_y + box_height),
+            (box_x + cut, box_y + box_height),
+            (box_x, box_y + box_height - cut),
+            (box_x, box_y + cut),
+        ]
+        pygame.draw.polygon(self.screen, (4, 10, 20), [(px + 8, py + 9) for px, py in panel])
+        pygame.draw.polygon(self.screen, (10, 20, 34), panel)
+        pygame.draw.polygon(self.screen, BORDER_COLOR, panel, 2)
+        pygame.draw.line(self.screen, (248, 113, 113), (box_x + 42, box_y + 82), (box_x + box_width - 42, box_y + 82), 2)
+        pygame.draw.line(self.screen, (56, 189, 248), (box_x + 42, box_y + box_height - 28), (box_x + box_width - 42, box_y + box_height - 28), 2)
         
         # タイトル（かっこよく）
         TextRenderer.draw_title(self.screen, "一時停止", SCREEN_WIDTH // 2, box_y + 50, 
@@ -1732,10 +2643,12 @@ class Game:
         
         mouse_x, mouse_y = pygame.mouse.get_pos()
         mouse_pressed = pygame.mouse.get_pressed()[0]  # 左クリック状態
-        for text, y in buttons:
+        for i, (text, y) in enumerate(buttons):
             hover = box_x + 50 <= mouse_x <= box_x + box_width - 50 and y <= mouse_y <= y + 45
+            # キーボード選択状態も考慮
+            selected = (i == self.paused_screen_selection) or hover
             clicked = hover and mouse_pressed
-            self.draw_button(box_x + 50, y, box_width - 100, 45, text, button_font, hover, clicked)
+            self.draw_button(box_x + 50, y, box_width - 100, 45, text, button_font, selected, clicked)
             
     def draw_result_screen(self):
         self.draw_gradient_background()
@@ -1758,6 +2671,9 @@ class Game:
         self.screen.blit(high_text, high_rect)
         
         # エフェクト（NEW HIGH SCORE演出）
+        self.particle_system.draw(self.screen)
+        for burst in self.anime_bursts:
+            burst.draw(self.screen)
         for effect in self.effects:
             effect.draw(self.screen)
             
@@ -1795,15 +2711,61 @@ class Game:
                     if not self.handle_result_screen(event):
                         running = False
             
+            self.sound_manager.update_bgm(self.state, self.score)
+            
+            # 遷移アニメーションの処理
+            if self.is_transitioning:
+                self.transition_duration += 1
+                # フェードアウト（0→255）
+                if self.transition_duration < self.transition_max_duration // 2:
+                    self.transition_alpha = int(255 * (self.transition_duration / (self.transition_max_duration // 2)))
+                # フェードイン（255→0）
+                else:
+                    fade_in_progress = (self.transition_duration - self.transition_max_duration // 2) / (self.transition_max_duration // 2)
+                    self.transition_alpha = int(255 * (1 - fade_in_progress))
+                
+                # 遷移完了
+                if self.transition_duration >= self.transition_max_duration:
+                    self.is_transitioning = False
+                    self.transition_alpha = 0
+                    self.state = GameState.PLAYING
+                    self.reset_game()
+            
             # ゲーム更新（PLAYING状態の時は常に更新）
             if self.state == GameState.PLAYING:
                 self.update_game()
             # タイトル画面の背景を更新
             elif self.state == GameState.START:
                 self.title_background.update()
+            elif self.state == GameState.RESULT:
+                for effect in self.effects[:]:
+                    effect.update()
+                    if not effect.active:
+                        self.effects.remove(effect)
+                for burst in self.anime_bursts[:]:
+                    burst.update()
+                    if not burst.active:
+                        self.anime_bursts.remove(burst)
+                self.particle_system.update()
                         
             # 描画
-            if self.state == GameState.START:
+            if self.is_transitioning:
+                # 遷移アニメーション中は、フェードアウト/フェードインを描画
+                if self.transition_duration < self.transition_max_duration // 2:
+                    # フェードアウト中：タイトル画面を描画
+                    self.draw_start_screen()
+                    fade_surf = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+                    fade_surf.set_alpha(min(90, self.transition_alpha // 3))
+                    fade_surf.fill(BLACK)
+                    self.screen.blit(fade_surf, (0, 0))
+                else:
+                    # フェードイン中：ゲーム画面を描画
+                    self.draw_playing_screen()
+                    fade_surf = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+                    fade_surf.set_alpha(255 - self.transition_alpha)
+                    fade_surf.fill(BLACK)
+                    self.screen.blit(fade_surf, (0, 0))
+            elif self.state == GameState.START:
                 self.draw_start_screen()
             elif self.state == GameState.PLAYING:
                 self.draw_playing_screen()
@@ -1827,4 +2789,3 @@ if __name__ == "__main__":
         print(f"エラーが発生しました: {e}")
         traceback.print_exc()
         input("\nEnterキーを押して終了してください...")
-
