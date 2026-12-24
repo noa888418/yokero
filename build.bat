@@ -1,52 +1,33 @@
 @echo off
-echo Building executable file with PyInstaller
-
+setlocal
+cd /d "%~dp0"
+echo Building yokero from the current source, images and sounds...
+set "PYTHON_CMD=python"
 python --version >nul 2>&1
+if errorlevel 1 set "PYTHON_CMD=py"
+%PYTHON_CMD% -c "import pygame, PyInstaller, PIL" >nul 2>&1
 if errorlevel 1 (
-    set PYTHON_CMD=py
-) else (
-    set PYTHON_CMD=python
+    echo Install build dependencies first:
+    echo   %PYTHON_CMD% -m pip install -r requirements.txt pyinstaller Pillow
+    goto FAILED
 )
-
-%PYTHON_CMD% -c "import PyInstaller" 2>nul
+%PYTHON_CMD% -m PyInstaller --noconfirm --clean yokero.spec
+if errorlevel 1 goto FAILED
+echo Checking the packaged images, sound effects and music...
+pushd "dist" || goto FAILED
+start "" /wait ".\yokero.exe" --check-assets
 if errorlevel 1 (
-    echo Installing PyInstaller...
-    %PYTHON_CMD% -m pip install pyinstaller
+    popd
+    echo Packaged game check failed. Check images and sounds before distributing.
+    goto FAILED
 )
-
-%PYTHON_CMD% -c "import PIL" 2>nul
-if errorlevel 1 (
-    echo Installing Pillow...
-    %PYTHON_CMD% -m pip install Pillow
-)
-
-if exist build rmdir /s /q build
-if exist dist rmdir /s /q dist
-if exist yokero.spec del /q yokero.spec
-
-echo Starting build...
-
-if exist "images\pod.png" (
-    %PYTHON_CMD% -c "import PIL" 2>nul
-    if not errorlevel 1 (
-        %PYTHON_CMD% -m PyInstaller --onefile --windowed --name yokero --add-data "images;images" --icon="images\pod.png" main.py
-    ) else (
-        %PYTHON_CMD% -m PyInstaller --onefile --windowed --name yokero --add-data "images;images" main.py
-    )
-) else (
-    %PYTHON_CMD% -m PyInstaller --onefile --windowed --name yokero --add-data "images;images" main.py
-)
-
-if errorlevel 1 (
-    echo Build failed
-    pause
-    exit /b 1
-)
-
-if exist "dist\yokero.exe" (
-    copy /Y "dist\yokero.exe" "yokero.exe" >nul
-    echo Build completed successfully
-    echo Created: yokero.exe
-)
-
-pause
+popd
+copy /Y "dist\yokero.exe" "yokero.exe" >nul
+if errorlevel 1 goto FAILED
+echo Build completed: %~dp0yokero.exe
+if /I not "%~1"=="--no-pause" pause
+exit /b 0
+:FAILED
+echo Build failed. Close the game before rebuilding; the root executable was not updated.
+if /I not "%~1"=="--no-pause" pause
+exit /b 1

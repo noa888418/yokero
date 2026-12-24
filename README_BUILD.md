@@ -1,37 +1,50 @@
-# 実行可能ファイルの作成方法
+﻿# 実行可能ファイルの作成方法
 
-Pythonがインストールされていない環境でもゲームを遊べるようにするには、実行可能ファイル（.exe）を作成する必要があります。
+## ゲームの起動
 
-## 手順
+ルートフォルダーの `yokero.exe` をダブルクリックしてください。
+画像・効果音・BGMを含むため、Pythonのインストールは不要です。
+`scores.json` は実行ファイルと同じフォルダーに保存されます。
 
-1. **必要なパッケージをインストール**
-   ```bash
-   pip install -r requirements.txt
-   pip install pyinstaller
-   ```
+## ソースを変更した後の更新
 
-2. **実行可能ファイルを作成**
-   ```bash
-   build.bat
-   ```
-   または手動で：
-   ```bash
-   pyinstaller --onefile --windowed --name yokero --add-data "images;images" --icon="images\pod.png" main.py
-   ```
+`yokero.exe` はビルド時点のゲーム内容を含みます。
+`main.py`、`images/`、`sounds/` を変更したら、ゲームを終了して
+`build.bat` を実行してください。ソース変更の自動取り込みやネット経由の自動更新は行いません。
 
-3. **実行**
-   - `yokero.exe` をダブルクリックするか
-   - `run.bat` を実行（自動的に .exe を探して実行します）
+初回のみ、ビルド用のPython環境で以下を実行します。
 
-## 配布方法
+```powershell
+python -m pip install -r requirements.txt pyinstaller Pillow
+```
 
-**最初から実行可能ファイルが含まれている場合：**
-- `yokero.exe` をダブルクリックするだけで遊べます
-- `images\` フォルダも一緒に配布してください
+ビルドは `yokero.spec` を使い、最新のソース・画像・音声をまとめて
+`dist/yokero.exe` を生成します。続けてこのEXEでタイトル画面とプレイ画面を
+描画し、画像・効果音・BGMの読み込みを検査します。検査に成功すると
+ルートの `yokero.exe` を更新します。検査中はウィンドウも音も出ません。
+自動実行時は `build.bat --no-pause` で完了後のキー入力待ちを省略できます。
 
-**実行可能ファイルを作成する場合（開発者向け）：**
-- `build.bat` を実行すると、`dist\yokero.exe` が作成され、ルートディレクトリにも `yokero.exe` がコピーされます
-- ルートディレクトリの `yokero.exe` をリポジトリに含めることで、他の人がビルドせずに遊べます
+## 動作確認
 
-`scores.json` は自動的に作成されるので、配布に含める必要はありません。
+開発環境では次のコマンドで当たり判定、序盤の出現間隔、速度とリトライを確認できます。
 
+```powershell
+python -m unittest discover -s tests -v
+```
+
+EXE単体の素材検査は、EXEを置いたフォルダーでPowerShellから実行できます。
+終了コードが `0` なら成功です。失敗した場合は開発環境で
+`python main.py --check-assets` を実行すると、読み込みエラーを確認できます。
+
+```powershell
+$check = Start-Process -FilePath .\yokero.exe -ArgumentList '--check-assets' -WindowStyle Hidden -Wait -PassThru
+$check.ExitCode
+```
+
+## 配布
+
+更新済みの `yokero.exe` 単体で配布できます。
+スコアを保存できる、書き込み可能なフォルダーに置いてください。
+既存のスコアを引き継ぐ場合は、同じフォルダーの `scores.json` を残してください。
+販売前には、Python未導入のWindows環境でEXEだけを起動し、実際の表示・音声、
+操作、リトライ、再起動後のスコア保存も確認してください。
