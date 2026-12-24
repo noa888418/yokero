@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo Building yokero from the current source, images and sounds...
+echo Building yokero from the current source, settings, images and sounds...
 set "PYTHON_CMD=python"
 python --version >nul 2>&1
 if errorlevel 1 set "PYTHON_CMD=py"
@@ -11,14 +11,17 @@ if errorlevel 1 (
     echo   %PYTHON_CMD% -m pip install -r requirements.txt pyinstaller Pillow
     goto FAILED
 )
+echo Checking settings.toml...
+%PYTHON_CMD% -c "import game_settings"
+if errorlevel 1 goto FAILED
 %PYTHON_CMD% -m PyInstaller --noconfirm --clean yokero.spec
 if errorlevel 1 goto FAILED
-echo Checking the packaged images, sound effects and music...
+echo Checking the packaged settings, images, sound effects and music...
 pushd "dist" || goto FAILED
 start "" /wait ".\yokero.exe" --check-assets
 if errorlevel 1 (
     popd
-    echo Packaged game check failed. Check images and sounds before distributing.
+    echo Packaged game check failed. Check settings, images and sounds before distributing.
     goto FAILED
 )
 popd

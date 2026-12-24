@@ -5,7 +5,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('images', 'images'), ('sounds', 'sounds')],
+    datas=[('images', 'images'), ('sounds', 'sounds'), ('settings.toml', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

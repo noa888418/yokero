@@ -23,6 +23,20 @@ class GameTests(unittest.TestCase):
         save.start()
         self.addCleanup(save.stop)
 
+    def test_title_instructions_button_uses_the_drawn_position(self):
+        game = self.game
+        with patch.object(game, "start_screen_selection", 0), patch.object(game, "show_window", None):
+            with patch.object(game, "draw_button") as draw:
+                game.draw_start_screen()
+            buttons = draw.call_args_list
+            self.assertEqual([call.args[4] for call in buttons], list(main.START_MENU_LABELS))
+            button = pygame.Rect(*buttons[2].args[:4])
+            self.assertEqual(button.centerx, main.SCREEN_WIDTH // 2)
+            game.handle_start_screen(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=button.center))
+            with patch.object(game, "draw_window") as window:
+                game.draw_start_screen()
+            window.assert_called_once_with(main.START_MENU_LABELS[2], main.INSTRUCTIONS_TEXT)
+
     def test_high_score_below_current_score(self):
         game = self.game
         game.game_started = True
@@ -94,11 +108,12 @@ class GameTests(unittest.TestCase):
             for _ in range(game.game_over_effect_timer):
                 game.update_game()
             self.assertEqual(game.state, main.GameState.RESULT)
-            ticks.return_value = 16_999
+            restart_at = game.result_started_ms + main.RESULT_DURATION_MS
+            ticks.return_value = restart_at - 1
             game.update_result_screen()
             self.assertEqual(game.state, main.GameState.RESULT)
             self.assertEqual(game.score, final_score)
-            ticks.return_value = 17_000
+            ticks.return_value = restart_at
             game.update_result_screen()
         self.assertEqual(game.state, main.GameState.PLAYING)
         self.assertTrue(game.game_started)
@@ -117,18 +132,22 @@ class GameTests(unittest.TestCase):
                     self.assertEqual([call.args[1] for call in draw.call_args_list],
                                      [f"スコア: {score}", "ハイスコア: 1234"])
                     button.assert_not_called()
-                    with patch.object(pygame.time, "get_ticks", return_value=game.result_started_ms + 5000):
-                        game.update_result_screen()
+                    self._finish_result()
                     self.assertTrue(game.game_started)
                     self.assertEqual(game.score_manager.get_high_score(), 1234)
             self.assertEqual(main.ScoreManager().scores, [1234, 300])
 
+    def _finish_result(self):
+        game = self.game
+        restart_at = game.result_started_ms + main.RESULT_DURATION_MS
+        with patch.object(pygame.time, "get_ticks", return_value=restart_at):
+            game.update_result_screen()
+        self.assertEqual(game.state, main.GameState.PLAYING)
+
     def _retry_with_star(self):
         game = self.game
         game.end_game()
-        with patch.object(pygame.time, "get_ticks", return_value=game.result_started_ms + 5000):
-            game.update_result_screen()
-        self.assertEqual(game.state, main.GameState.PLAYING)
+        self._finish_result()
         self.assertEqual([item.type for item in game.items], ["hard_mode"])
         return game.items[0]
 
@@ -149,7 +168,7 @@ class GameTests(unittest.TestCase):
         self.assertTrue(game.game_started)
         self.assertNotIn(star, game.items)
         self.assertFalse(game.hard_mode)
-        self.assertEqual(game.score, game.game_time // 6)
+        self.assertEqual(game.score, game.game_time // main.SCORE_INTERVAL)
 
     def _collect_star(self):
         game = self.game
@@ -186,16 +205,18 @@ class GameTests(unittest.TestCase):
                 game.update_game()
         self.assertTrue(game.game_started)
         self.assertTrue(game.hard_mode)
-        self.assertEqual(game.obstacle_speed, 6.0)
+        speed = main.INITIAL_OBSTACLE_SPEED + main.HARD_MODE_LEVEL * main.OBSTACLE_SPEED_STEP
+        self.assertEqual(game.obstacle_speed, speed)
         self.assertAlmostEqual(game.hard_mode_started_at / main.FPS, 2.6, delta=0.1)
         with patch.object(main.TextRenderer, "draw_effect") as draw:
             game.draw_playing_screen()
-        self.assertEqual([call.args[1] for call in draw.call_args_list], ["HARD MODE", "START"])
-        top, bottom = draw.call_args_list
-        self.assertEqual(top.kwargs["color"], main.PURPLE)
-        self.assertEqual(bottom.kwargs["color"], main.PURPLE)
-        self.assertEqual(top.args[2], bottom.args[2])
-        self.assertLess(top.args[3], bottom.args[3])
+        lines = draw.call_args_list
+        self.assertEqual([call.args[1] for call in lines], main.HARD_MODE_START_TEXT.splitlines())
+        for line in lines:
+            self.assertEqual(line.kwargs["color"], main.PURPLE)
+            self.assertEqual(line.args[2], main.SCREEN_WIDTH // 2)
+        for top, bottom in zip(lines, lines[1:]):
+            self.assertLess(top.args[3], bottom.args[3])
         # 星を取ってから動き始めても、加速した最初の障害物を避けられる。
         with patch.object(pygame.key, "get_pressed", return_value=keys):
             for frame in range(main.FPS):
@@ -208,18 +229,22 @@ class GameTests(unittest.TestCase):
         with patch.object(game.sound_manager, "play") as play:
             self._collect_star()
         self.assertEqual(game.game_time, main.FPS + 1)
-        self.assertEqual(game.score, 10)
-        self.assertEqual([effect.text for effect in game.effects], ["HARD MODE\nSTART"])
+        normal_ticks = game.game_time // main.SCORE_INTERVAL
+        self.assertEqual(game.score, normal_ticks)
+        self.assertEqual([effect.text for effect in game.effects], [main.HARD_MODE_START_TEXT])
         play.assert_any_call("speed_up")
         self.assertTrue(game.wind_effect.active)
         self.assertFalse(game.wind_effect.rewinding)
         for _ in range(main.FPS):
             game.update_game()
-        expected = 10 + 10 * main.HARD_MODE_SCORE_MULTIPLIER
+        hard_ticks = game.game_time // main.SCORE_INTERVAL - normal_ticks
+        expected = normal_ticks + hard_ticks * main.HARD_MODE_SCORE_MULTIPLIER
         self.assertEqual(game.score, expected)
         game.items.append(main.Item(game.player.x, game.player.y, "speed"))
         game.update_game()
-        self.assertEqual(game.score, expected + 100)
+        if game.game_time % main.SCORE_INTERVAL == 0:
+            expected += main.HARD_MODE_SCORE_MULTIPLIER
+        self.assertEqual(game.score, expected + main.ITEM_SCORE)
         self._retry_with_star()
         self.assertFalse(game.hard_mode)
         self.assertEqual(game.difficulty_time, 0)
@@ -231,34 +256,37 @@ class GameTests(unittest.TestCase):
         with patch.object(main.TextRenderer, "draw_normal", wraps=main.TextRenderer.draw_normal) as draw:
             self.game.draw_playing_screen()
         current, label, high = draw.call_args_list
-        self.assertEqual(label.args[1], "HARD")
+        self.assertEqual(label.args[1], main.HARD_MODE_LABEL)
         self.assertGreater(label.args[2], current.args[2])
         self.assertLess(label.args[3], high.args[3])
 
+    @patch.object(main, "HARD_MODE_LEVEL", 6)
+    @patch.object(main, "SPEED_UP_INTERVAL", 20 * main.FPS)
     def test_hard_mode_starts_at_sixth_speed_up_then_progresses(self):
         game = self.game
         self._collect_star()
+        speed = main.INITIAL_OBSTACLE_SPEED + 6 * main.OBSTACLE_SPEED_STEP
         self.assertEqual(game.difficulty_time, 6 * main.SPEED_UP_INTERVAL)
         self.assertEqual(game.get_spawn_probability(game.difficulty_time), 0.1)
         self.assertEqual(game.get_spawn_count_weights(game.difficulty_time), [10, 60, 30])
-        self.assertEqual([obj.speed for obj in game.obstacles], [6.0, 6.0])
+        self.assertEqual([obj.speed for obj in game.obstacles], [speed, speed])
         # 序盤の固定スケジュールを飛ばし、次のフレームから高難度の抽選を使う。
         with patch("random.random", return_value=0.09), patch("random.choices", return_value=[2]):
             game.update_game()
-        self.assertEqual([obj.speed for obj in game.obstacles], [6.0] * 4)
+        self.assertEqual([obj.speed for obj in game.obstacles], [speed] * 4)
         game.obstacles.clear()
         with patch.object(game, "_update_obstacle_spawns"), patch.object(game, "spawn_item"):
             for _ in range(main.SPEED_UP_INTERVAL - 2):
                 game.update_game()
-            self.assertEqual(game.obstacle_speed, 6.0)
+            self.assertEqual(game.obstacle_speed, speed)
             game.update_game()
-        self.assertEqual(game.obstacle_speed, 6.5)
+        self.assertAlmostEqual(game.obstacle_speed, speed + main.OBSTACLE_SPEED_STEP)
         self.assertGreater(game.get_spawn_probability(game.difficulty_time), 0.1)
 
     def test_rewind_lines_move_right_across_the_restart(self):
         game = self.game
         game.end_game()
-        start_ms = game.result_started_ms
+        restart_at = game.result_started_ms + main.RESULT_DURATION_MS
         layer = pygame.Surface(game.screen.get_size(), pygame.SRCALPHA)
         # 線を1本に絞り、切り替えの前後で描画位置と明るい先端を追う。
         game.wind_effect.particles = [main.WindParticle(600, 180, 40, 12, main.WHITE)]
@@ -268,15 +296,15 @@ class GameTests(unittest.TestCase):
             game.wind_effect.draw(layer)
             return layer.subsurface((0, 180, main.SCREEN_WIDTH, 1)).get_bounding_rect()
 
-        with patch.object(pygame.time, "get_ticks", return_value=start_ms + 4500) as ticks:
+        with patch.object(pygame.time, "get_ticks", return_value=restart_at - main.REWIND_HALF_MS) as ticks:
             game.update_result_screen()
             self.assertFalse(wind_bounds())
-            ticks.return_value = start_ms + 4900
+            ticks.return_value = restart_at - main.REWIND_HALF_MS // 5
             game.update_result_screen()
             before = wind_bounds()
             self.assertGreater(before.width, 0)
             self.assertEqual(game.state, main.GameState.RESULT)
-            ticks.return_value = start_ms + 5000
+            ticks.return_value = restart_at
             game.update_result_screen()
 
         peak = wind_bounds()
@@ -288,7 +316,7 @@ class GameTests(unittest.TestCase):
         self.assertFalse(game.anime_bursts)
         game.update_game()
         self.assertGreater(wind_bounds().right, peak.right)
-        for _ in range(main.FPS // 2 - 1):
+        for _ in range(round(main.REWIND_HALF_MS * main.FPS / 1000) - 1):
             game.update_game()
         self.assertFalse(game.wind_effect.rewinding)
         self.assertFalse(game.wind_effect.particles)
@@ -303,6 +331,7 @@ class GameTests(unittest.TestCase):
             self.assertFalse(game.wind_effect.rewinding)
             self.assertLess(game.wind_effect.particles[-1].x, main.SCREEN_WIDTH)
 
+    @patch.object(main, "REWIND_HALF_MS", 500)
     def test_rewind_sound_plays_once_per_retry_even_if_a_frame_is_late(self):
         game = self.game
         sound = game.sound_manager.sounds["rewind"]
@@ -312,16 +341,17 @@ class GameTests(unittest.TestCase):
             play.assert_not_called()
             for delay in (0, 37, 500):
                 game.end_game()
-                start = game.result_started_ms
-                with patch.object(pygame.time, "get_ticks", return_value=start + 4499) as ticks:
+                restart_at = game.result_started_ms + main.RESULT_DURATION_MS
+                cue_at = restart_at - main.REWIND_HALF_MS
+                with patch.object(pygame.time, "get_ticks", return_value=cue_at - 1) as ticks:
                     game.update_result_screen()
                     play.assert_not_called()
-                    ticks.return_value = start + 4500 + delay
+                    ticks.return_value = cue_at + delay
                     game.update_result_screen()
                     play.assert_called_once_with("rewind", offset_ms=delay)
-                    if delay < 500:
-                        for elapsed in (4900, 4999, 5000):
-                            ticks.return_value = start + elapsed
+                    if delay < main.REWIND_HALF_MS:
+                        for remaining in (100, 1, 0):
+                            ticks.return_value = restart_at - remaining
                             game.update_result_screen()
                     self.assertEqual(game.state, main.GameState.PLAYING)
                     self.assertEqual(play.call_count, 1)
@@ -357,51 +387,55 @@ class GameTests(unittest.TestCase):
     def test_opening_schedule_then_random_spawns(self):
         game = self.game
         spawns = []
-        for frame in range(1, 10 * main.FPS + 1):
+        opening = int(main.OPENING_SECONDS * main.FPS)
+        for frame in range(1, opening + 1):
             before = len(game.obstacles)
             game.game_time = frame
             game._update_obstacle_spawns()
             spawns.extend([frame] * (len(game.obstacles) - before))
-        self.assertEqual(spawns, [1, 1, 151, 301, 451])
+        expected = [1, *range(1, opening + 1, main.OPENING_SPAWN_INTERVAL)]
+        self.assertEqual(spawns, expected)
         self.assertEqual(game.obstacles[1].x, main.SCREEN_WIDTH)
         game.game_time += 1
         with patch("random.random", return_value=0), patch("random.choices", return_value=[2]):
             game._update_obstacle_spawns()
-        self.assertEqual(len(game.obstacles), 7)
+        self.assertEqual(len(game.obstacles), len(expected) + 2)
 
     def test_speed_progression_and_retry(self):
         game = self.game
         game.game_started = True
-        self.assertEqual(game.obstacle_speed, 3.0)
+        speed = main.INITIAL_OBSTACLE_SPEED
+        self.assertEqual(game.obstacle_speed, speed)
         with patch.object(game, "_update_obstacle_spawns"), patch.object(game, "spawn_item"):
-            for speed in (3.5, 4.0, 4.5):
-                for _ in range(20 * main.FPS - 1):
+            for _ in range(3):
+                for _ in range(main.SPEED_UP_INTERVAL - 1):
                     game.update_game()
-                self.assertEqual(game.obstacle_speed, speed - 0.5)
+                self.assertAlmostEqual(game.obstacle_speed, speed)
                 game.update_game()
-                self.assertEqual(game.obstacle_speed, speed)
+                speed += main.OBSTACLE_SPEED_STEP
+                self.assertAlmostEqual(game.obstacle_speed, speed)
         game.item_effects["slow"]["active"] = True
         game.end_game()
-        with patch.object(pygame.time, "get_ticks", return_value=game.result_started_ms + 5000):
-            game.update_result_screen()
+        self._finish_result()
         self.assertEqual(game.game_time, 0)
-        self.assertEqual(game.obstacle_speed, 3.0)
+        self.assertEqual(game.obstacle_speed, main.INITIAL_OBSTACLE_SPEED)
         self.assertFalse(game.item_effects["slow"]["active"])
         game.update_game()
-        self.assertEqual([obj.speed for obj in game.obstacles], [3.0, 3.0])
+        self.assertEqual([obj.speed for obj in game.obstacles], [main.INITIAL_OBSTACLE_SPEED] * 2)
 
     def test_speed_up_during_slow_item(self):
         game = self.game
         game.game_started = True
-        game.game_time = 20 * main.FPS - 1
+        game.game_time = main.SPEED_UP_INTERVAL - 1
         game.spawn_random_obstacle()
         obstacle = game.obstacles[0]
         slow = game.item_effects["slow"]
         slow.update(active=True, timer=slow["duration"] - 2)
         game.update_game()
-        self.assertAlmostEqual(obstacle.speed, 3.5 * 0.7)
+        speed = main.INITIAL_OBSTACLE_SPEED + main.OBSTACLE_SPEED_STEP
+        self.assertAlmostEqual(obstacle.speed, speed * main.SLOW_MULTIPLIER)
         game.update_game()
-        self.assertEqual(obstacle.speed, 3.5)
+        self.assertEqual(obstacle.speed, speed)
 
     def test_asset_check_detects_missing_sound(self):
         audio = self.game.sound_manager

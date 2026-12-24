@@ -1,0 +1,123 @@
+# yokero の設定。UTF-8 で保存し、ゲームを再起動すると反映されます。
+# 数値には単位を付けません。色は [赤, 緑, 青] の順で各 0～255 です。
+
+[hard_mode]
+HARD_MODE_LEVEL = 1               # 星を取ると通常モードの何回目の加速まで進むか（0で初速）
+HARD_MODE_SCORE_MULTIPLIER = 100  # 時間で入る得点の倍率。通常アイテムの得点は対象外
+HARD_MODE_LABEL = "HARD"          # スコア横の表示
+HARD_MODE_START_TEXT = "HARD MODE\nSTART"
+STAR_SIZE = 96                    # 紫の星の幅と高さ（ピクセル）
+HARD_SPAWN_STEP = 0.01            # 最終出現段階で加速ごとに加える確率
+HARD_SPAWN_LIMIT = 0.15
+
+[game]
+# 画面レイアウトは 1200 × 800、移動速度は 60 FPS を基準に調整しています。
+SCREEN_WIDTH = 1200
+SCREEN_HEIGHT = 800
+FPS = 60
+SCORE_INTERVAL_SECONDS = 0.1      # 通常モードで1点が入る間隔（秒）
+GAME_OVER_SECONDS = 1.5           # 衝突からリザルトまでの演出（秒）
+RESULT_DURATION_MS = 5_000        # リザルトの表示時間（ミリ秒）
+REWIND_HALF_MS = 500              # 切り替え前後の各時間。付属の巻き戻し音は前後各500ミリ秒
+
+[player]
+PLAYER_MAX_SIZE = [32, 48]        # 幅と高さの上限。機体の縦横比は維持
+PLAYER_START_X = 50
+PLAYER_SPEED = 7                  # 1フレームの移動量（ピクセル）
+
+[obstacles]
+INITIAL_OBSTACLE_SPEED = 3.0      # 1フレームの移動量（ピクセル）
+OBSTACLE_SPEED_STEP = 0.5         # 加速1回あたりの増加量
+SPEED_UP_SECONDS = 20             # 加速の間隔（秒）
+FIRST_OBSTACLE_SECONDS = 3        # 初回、最初の障害物が機体に届くまでの秒数
+RETRY_OBSTACLE_SECONDS = 4        # 再挑戦時。紫の星を取ると途中で加速
+OPENING_SECONDS = 10              # 一定間隔で障害物が出る序盤の長さ（秒）
+OPENING_SPAWN_SECONDS = 2.5       # 序盤の出現間隔（秒）
+
+# 障害物の形状。1行ごとに [幅, 高さの最小値, 高さの最大値]
+OBSTACLE_TYPES = [
+    [40, 80, 200],
+    [60, 60, 60],
+    [80, 40, 60],
+    [30, 100, 180],
+    [50, 50, 50],
+]
+
+# 序盤後の出現抽選。各行は [終了秒, 開始時の確率, 終了直前の確率]。秒数は昇順
+SPAWN_STAGES = [
+    [40, 0.008, 0.010],
+    [70, 0.016, 0.020],
+    [90, 0.025, 0.030],
+    [120, 0.050, 0.055],
+]
+FINAL_SPAWN_CHANCE = 0.10         # 最後の段階を過ぎた後の1フレームごとの抽選確率
+
+[items]
+ITEM_SIZE = 30
+ITEM_SPEED = 3                    # 紫の星と通常アイテム共通
+ITEM_SCORE = 100                  # 通常アイテムの取得点。紫の星は常に0点
+ITEM_SPAWN_SECONDS = 5            # 出現を抽選する間隔（秒）
+ITEM_SPAWN_CHANCE = 0.4           # 出現確率（0～1）
+ITEM_DURATION_SECONDS = 10        # 効果の持続時間（秒）
+SPEED_MULTIPLIER = 1.5            # 青、機体の速さ
+SHRINK_MULTIPLIER = 0.6           # 赤、機体の大きさ
+OBSTACLE_SHRINK_MULTIPLIER = 0.7  # 緑、障害物の大きさ
+SLOW_MULTIPLIER = 0.7             # 黄、障害物の速さ
+
+[audio]
+SOUND_VOLUME = 0.65               # 効果音の音量（0～1）
+BGM_VOLUME = 0.38                 # BGMの音量（0～1）
+BGM_CLIMAX_SCORE = 2_000          # ゲーム中の曲が切り替わる点数
+
+[colors]
+WHITE = [255, 255, 255]
+BLACK = [0, 0, 0]
+BLUE = [0, 100, 255]
+RED = [255, 50, 50]
+GREEN = [50, 255, 50]
+YELLOW = [255, 255, 0]
+PURPLE = [172, 74, 255]
+GRAY = [128, 128, 128]
+LIGHT_GRAY = [200, 200, 200]
+DARK_GRAY = [64, 64, 64]
+HARD_MODE_LABEL_COLOR = [232, 202, 255]
+
+# 画面の背景、文字、枠、ボタン
+BG_DARK = [2, 6, 23]
+BG_DARKER = [5, 8, 20]
+BG_DARKEST = [0, 0, 0]
+TEXT_LIGHT = [229, 231, 235]
+TEXT_GRAY = [156, 163, 175]
+BORDER_COLOR = [148, 163, 184]
+# ボタンのグラデーション。START が上端、END が下端
+BUTTON_BLUE_START = [16, 30, 48]
+BUTTON_BLUE_END = [5, 11, 23]
+BUTTON_HOVER_START = [22, 57, 83]
+BUTTON_HOVER_END = [8, 18, 32]
+BUTTON_CLICKED_START = [14, 23, 38]
+BUTTON_CLICKED_END = [5, 10, 20]
+
+[text]
+GAME_TITLE = "yokero"
+START_BUTTON = "ゲームスタート"
+SCORES_BUTTON = "スコア"
+INSTRUCTIONS_BUTTON = "説明"
+EXIT_BUTTON = "終了"
+START_PROMPT = "スペースキーでスタート"
+LAUNCH_TEXT = "Go!!!"
+SPEED_UP_TEXT = "Speed UP!!!"
+# 1行ずつ編集できます。空行は ""、倍率は {HARD_MODE_SCORE_MULTIPLIER} で自動表示
+INSTRUCTIONS_TEXT = [
+    "【ルール】",
+    "とにかくよけ続けろ！",
+    "移動は上下のみ！アイテムとってパワーアップだ！",
+    "ハイスコアをねらえ！！！",
+    "",
+    "【アイテム】",
+    "・青アイテム：移動速度が上がる",
+    "・赤アイテム：プレイヤーが小さくなる",
+    "・緑アイテム：障害物が小さくなる",
+    "・黄アイテム：障害物の速度が遅くなる",
+    "・紫の星（再挑戦時のみ）：ハードモードに突入！",
+    "障害物が増えて加速！ 時間で入る得点は{HARD_MODE_SCORE_MULTIPLIER}倍！",
+]

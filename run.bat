@@ -23,12 +23,12 @@ if %ERRORLEVEL%==0 (
 
 if "%PYTHON_CMD%"=="" goto NO_PYTHON
 
-REM 3. pygame がインストールされているかチェック
-"%PYTHON_CMD%" -c "import pygame" >nul 2>&1
-if %ERRORLEVEL% NEQ 0 (
-    echo pygame をインストール中...
-    "%PYTHON_CMD%" -m pip install pygame
-    if %ERRORLEVEL% NEQ 0 goto PYGAME_ERROR
+REM 3. ゲームと設定の読み込みに必要なライブラリをチェック
+"%PYTHON_CMD%" -c "import sys, pygame; __import__('tomllib' if sys.version_info >= (3, 11) else 'tomli')" >nul 2>&1
+if errorlevel 1 (
+    echo 必要なライブラリをインストール中...
+    "%PYTHON_CMD%" -m pip install -r requirements.txt
+    if errorlevel 1 goto INSTALL_ERROR
 )
 
 REM 4. Python でゲームを起動
@@ -48,14 +48,14 @@ echo.
 pause
 goto END
 
-:PYGAME_ERROR
+:INSTALL_ERROR
 echo.
 echo ========================================
-echo pygame のインストールに失敗しました。
+echo ライブラリのインストールに失敗しました。
 echo ========================================
 echo.
 echo コマンドプロンプトで次を実行してみてください:
-echo     %PYTHON_CMD% -m pip install pygame
+echo     %PYTHON_CMD% -m pip install -r requirements.txt
 echo.
 pause
 

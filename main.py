@@ -20,6 +20,33 @@ def resource_path(*parts):
 
 # 初期化
 CHECK_ASSETS = __name__ == "__main__" and "--check-assets" in sys.argv
+try:
+    from game_settings import (
+        SCREEN_WIDTH, SCREEN_HEIGHT, FPS, RESULT_DURATION_MS, REWIND_HALF_MS,
+        GAME_OVER_FRAMES, SCORE_INTERVAL, PLAYER_MAX_SIZE, PLAYER_START_X, PLAYER_SPEED,
+        INITIAL_OBSTACLE_SPEED, SPEED_UP_INTERVAL, OBSTACLE_SPEED_STEP, OBSTACLE_TYPES,
+        FIRST_OBSTACLE_SECONDS, RETRY_OBSTACLE_SECONDS, OPENING_SECONDS,
+        OPENING_SPAWN_INTERVAL, SPAWN_STAGES, FINAL_SPAWN_CHANCE,
+        HARD_MODE_LEVEL, HARD_MODE_SCORE_MULTIPLIER, HARD_MODE_LABEL, HARD_MODE_START_TEXT,
+        HARD_MODE_LABEL_COLOR, STAR_SIZE, HARD_SPAWN_STEP, HARD_SPAWN_LIMIT,
+        ITEM_SIZE, ITEM_SPEED, ITEM_SCORE, ITEM_SPAWN_INTERVAL, ITEM_SPAWN_CHANCE, ITEM_DURATION,
+        SPEED_MULTIPLIER, SHRINK_MULTIPLIER, OBSTACLE_SHRINK_MULTIPLIER, SLOW_MULTIPLIER,
+        SOUND_VOLUME, BGM_VOLUME, BGM_CLIMAX_SCORE, START_PROMPT, LAUNCH_TEXT, SPEED_UP_TEXT,
+        INSTRUCTIONS_TEXT, WHITE, BLACK, BLUE, RED, GREEN, YELLOW, PURPLE,
+        GRAY, LIGHT_GRAY, DARK_GRAY, BG_DARK, BG_DARKER, BG_DARKEST,
+        TEXT_LIGHT, TEXT_GRAY, BORDER_COLOR, BUTTON_BLUE_START, BUTTON_BLUE_END,
+        BUTTON_HOVER_START, BUTTON_HOVER_END, BUTTON_CLICKED_START, BUTTON_CLICKED_END,
+        GAME_TITLE, START_MENU_LABELS,
+    )
+except (OSError, ValueError) as error:
+    if __name__ != "__main__":
+        raise
+    message = f"settings.toml を確認してください。\n{error}"
+    if getattr(sys, "frozen", False) and not CHECK_ASSETS:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, message, "yokero 設定エラー", 0x10)
+    sys.exit(message)
+
 if CHECK_ASSETS:
     # ビルド時はウィンドウや音声デバイスを使わずに実行ファイルを検査する。
     os.environ["SDL_VIDEODRIVER"] = "dummy"
@@ -48,60 +75,6 @@ def get_japanese_font(size, bold=False):
             continue
     # フォールバック: デフォルトフォント
     return pygame.font.Font(None, size)
-
-# 定数
-SCREEN_WIDTH = 1200
-SCREEN_HEIGHT = 800
-FPS = 60
-RESULT_DURATION_MS = 5_000
-REWIND_HALF_MS = 500  # リザルトと再出発の両側に半秒ずつ
-INITIAL_OBSTACLE_SPEED = 3.0
-SPEED_UP_INTERVAL = 20 * FPS
-HARD_MODE_LEVEL = 6
-HARD_MODE_SCORE_MULTIPLIER = 4  # ハードモードで時間経過によって入る得点の倍率
-HARD_MODE_LABEL = "HARD"
-OPENING_SECONDS = 10
-OPENING_SPAWN_INTERVAL = round(2.5 * FPS)
-
-# 色
-WHITE = (255, 255, 255)
-BLACK = (0, 0, 0)
-BLUE = (0, 100, 255)
-RED = (255, 50, 50)
-GREEN = (50, 255, 50)
-YELLOW = (255, 255, 0)
-PURPLE = (172, 74, 255)
-GRAY = (128, 128, 128)
-LIGHT_GRAY = (200, 200, 200)
-DARK_GRAY = (64, 64, 64)
-
-# UI用の色（参考コードから）
-BG_DARK = (2, 6, 23)  # #020617
-BG_DARKER = (5, 8, 20)  # #050814
-BG_DARKEST = (0, 0, 0)
-TEXT_LIGHT = (229, 231, 235)  # #e5e7eb
-TEXT_GRAY = (156, 163, 175)  # #9ca3af
-BORDER_COLOR = (148, 163, 184)  # #94a3b8
-BUTTON_BLUE_START = (29, 78, 216)  # #1d4ed8
-BUTTON_BLUE_END = (15, 23, 42)  # #0f172a
-BUTTON_HOVER_START = (37, 99, 235)  # #2563eb
-BUTTON_HOVER_END = (17, 24, 39)  # #111827
-
-# ゲーム説明テキスト（定数）
-INSTRUCTIONS_TEXT = [
-    "【ルール】",
-    "とにかくよけ続けろ！",
-    "移動は上下のみ！アイテムとってパワーアップだ！",
-    "ハイスコアをねらえ！！！",
-    "",
-    "【アイテム】",
-    "・青アイテム：移動速度が上がる",
-    "・赤アイテム：プレイヤーが小さくなる",
-    "・緑アイテム：障害物が小さくなる",
-    "・黄アイテム：障害物の速度が遅くなる",
-    "・紫の星（再挑戦時のみ）：ハードモードに突入！",
-    f"障害物が増えて加速！ 時間で入る得点は{HARD_MODE_SCORE_MULTIPLIER}倍！",
-]
 
 # テキストレンダラークラス（かっこいいUI用）
 class TextRenderer:
@@ -234,7 +207,7 @@ class GameState(Enum):
 
 # プレイヤークラス
 class Player:
-    MAX_SIZE = (32, 48)
+    MAX_SIZE = PLAYER_MAX_SIZE
 
     def __init__(self):
         self._source = self._load_image()
@@ -243,9 +216,9 @@ class Player:
         self.base_width = max(1, round(w * scale))
         self.base_height = max(1, round(h * scale))
         self._set_size(self.base_width, self.base_height)
-        self.x = 50
+        self.x = PLAYER_START_X
         self.y = SCREEN_HEIGHT // 2 - self.height // 2
-        self.base_speed = 7
+        self.base_speed = PLAYER_SPEED
         self.speed = self.base_speed
 
     def _load_image(self):
@@ -434,7 +407,7 @@ class Obstacle:
         return pygame.Rect(self.x, self.y, self.width, self.height)
         
     def apply_size_reduction(self, multiplier):
-        size = (int(self.base_width * multiplier), int(self.base_height * multiplier))
+        size = (max(1, int(self.base_width * multiplier)), max(1, int(self.base_height * multiplier)))
         if size != (self.width, self.height):
             self.width, self.height = size
             self._update_sprite()
@@ -447,10 +420,9 @@ class Item:
     def __init__(self, x, y, item_type):
         self.x = x
         self.y = y
-        self.width = 30
-        self.height = 30
+        self.width = self.height = ITEM_SIZE
         self.type = item_type
-        self.speed = 3
+        self.speed = ITEM_SPEED
         self.collected = False
         
         # アイテムタイプに応じた色
@@ -489,8 +461,8 @@ class Item:
 
 class HardModeStar(Item):
     """再挑戦時だけ画面中央から通常アイテムと同じ速さで流れる星。"""
-    SIZE = 96
-    LABEL_COLOR = (232, 202, 255)
+    SIZE = STAR_SIZE
+    LABEL_COLOR = HARD_MODE_LABEL_COLOR
 
     def __init__(self):
         super().__init__((SCREEN_WIDTH - self.SIZE) // 2, (SCREEN_HEIGHT - self.SIZE) // 2, 'hard_mode')
@@ -713,7 +685,7 @@ class WindEffect:
     def start_rewind(self):
         """加速時と同じ3層の線を画面全体に散らし、切り替え時を時刻0とする。"""
         self.stop()
-        self.start(duration=round(REWIND_HALF_MS * FPS / 1000), density=2.4)
+        self.start(duration=max(1, round(REWIND_HALF_MS * FPS / 1000)), density=2.4)
         self.rewinding = True
         self.timer = -self.duration
         self.particles.sort(key=lambda p: p.layer, reverse=True)
@@ -1204,9 +1176,9 @@ class GameBackground:
         score_factor = min(1.0, score / 10000.0)  # スコア10000で最大
         base_r, base_g, base_b = BG_DARK
         # スコアが高いほど明るく、青みが強くなる
-        target_r = int(base_r + score_factor * 20)
-        target_g = int(base_g + score_factor * 15)
-        target_b = int(base_b + score_factor * 50)
+        target_r = min(255, int(base_r + score_factor * 20))
+        target_g = min(255, int(base_g + score_factor * 15))
+        target_b = min(255, int(base_b + score_factor * 50))
         self.target_color = (target_r, target_g, target_b)
         
         # アイテム効果に応じた色の変化
@@ -1215,11 +1187,11 @@ class GameBackground:
             if item_effect == 'speed':
                 self.item_effect_color = (59, 130, 246)  # 明るい青
             elif item_effect == 'shrink':
-                self.item_effect_color = (255, 50, 50)  # 赤
+                self.item_effect_color = RED
             elif item_effect == 'obstacle_shrink':
-                self.item_effect_color = (50, 255, 50)  # 緑
+                self.item_effect_color = GREEN
             elif item_effect == 'slow':
-                self.item_effect_color = (255, 255, 0)  # 黄
+                self.item_effect_color = YELLOW
         
         # 色の遷移
         if self.item_effect_timer > 0:
@@ -1557,7 +1529,7 @@ class SoundManager:
         for name, path in self.sound_paths.items():
             try:
                 sound = pygame.mixer.Sound(path)
-                sound.set_volume(0.65)
+                sound.set_volume(SOUND_VOLUME)
                 self.sounds[name] = sound
             except (pygame.error, FileNotFoundError, OSError):
                 pass
@@ -1587,14 +1559,14 @@ class SoundManager:
             return
         bgm_state = GameState.PLAYING if state == GameState.PAUSED else state
         if bgm_state == GameState.PLAYING:
-            path = self.bgm_paths['game_climax'] if score >= 2000 else self.bgm_paths['game_intro']
+            path = self.bgm_paths['game_climax'] if score >= BGM_CLIMAX_SCORE else self.bgm_paths['game_intro']
         else:
             path = self.bgm_paths.get(bgm_state)
         if not path or path == self.current_bgm:
             return
         try:
             pygame.mixer.music.load(path)
-            pygame.mixer.music.set_volume(0.38)
+            pygame.mixer.music.set_volume(BGM_VOLUME)
             pygame.mixer.music.play(-1)
             self.current_bgm = path
         except (pygame.error, FileNotFoundError, OSError):
@@ -1604,7 +1576,11 @@ class SoundManager:
 class Game:
     def __init__(self):
         self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
-        pygame.display.set_caption("yokero")
+        pygame.display.set_caption(GAME_TITLE)
+        self.start_buttons = [
+            pygame.Rect((SCREEN_WIDTH - 300) // 2, y, 300, 50)
+            for y in (280, 360, 440, 520)
+        ]
         self.button_surface_cache = {}
         self.window_surface_cache = {}
         
@@ -1715,64 +1691,33 @@ class Game:
                     return True
             return True
         
-        # キーボード操作
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_UP:
-                # 上キーで選択を上に移動
-                self.start_screen_selection = (self.start_screen_selection - 1) % 4
+                self.start_screen_selection = (self.start_screen_selection - 1) % len(self.start_buttons)
             elif event.key == pygame.K_DOWN:
-                # 下キーで選択を下に移動
-                self.start_screen_selection = (self.start_screen_selection + 1) % 4
-            elif event.key == pygame.K_RETURN or event.key == pygame.K_SPACE:
-                # エンターキーまたはスペースキーで決定
-                self.sound_manager.play('button_press')
-                if self.start_screen_selection == 0:
-                    # ゲームスタート
-                    self.title_background.start_escape_sequence()
-                    self.is_transitioning = True
-                    self.transition_duration = 0
-                    self.transition_alpha = 0
-                elif self.start_screen_selection == 1:
-                    # スコア
-                    self.show_window = 'scores'
-                elif self.start_screen_selection == 2:
-                    # 説明
-                    self.show_window = 'instructions'
-                elif self.start_screen_selection == 3:
-                    # 終了
-                    return False
-        
-        # マウス操作
-        if event.type == pygame.MOUSEBUTTONDOWN:
-            mouse_x, mouse_y = pygame.mouse.get_pos()
-            
-            # ゲームスタートボタン
-            if 450 <= mouse_x <= 750 and 280 <= mouse_y <= 330:
-                # 遷移アニメーションを開始
-                self.sound_manager.play('button_press')
-                self.title_background.start_escape_sequence()
-                self.is_transitioning = True
-                self.transition_duration = 0
-                self.transition_alpha = 0
-                self.start_screen_selection = 0
-                
-            # スコアボタン
-            elif 450 <= mouse_x <= 750 and 360 <= mouse_y <= 410:
-                self.sound_manager.play('button_press')
-                self.show_window = 'scores'
-                self.start_screen_selection = 1
-                
-            # 説明ボタン
-            elif 450 <= mouse_x <= 750 and 440 <= mouse_y <= 490:
-                self.sound_manager.play('button_press')
-                self.show_window = 'instructions'
-                self.start_screen_selection = 2
-                
-            # 終了ボタン
-            elif 450 <= mouse_x <= 750 and 520 <= mouse_y <= 570:
-                self.sound_manager.play('button_press')
-                return False
-                
+                self.start_screen_selection = (self.start_screen_selection + 1) % len(self.start_buttons)
+            elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                return self._select_start_button(self.start_screen_selection)
+        elif event.type == pygame.MOUSEBUTTONDOWN:
+            for i, rect in enumerate(self.start_buttons):
+                if rect.collidepoint(event.pos):
+                    return self._select_start_button(i)
+        return True
+
+    def _select_start_button(self, index):
+        self.start_screen_selection = index
+        self.sound_manager.play('button_press')
+        if index == 0:
+            self.title_background.start_escape_sequence()
+            self.is_transitioning = True
+            self.transition_duration = 0
+            self.transition_alpha = 0
+        elif index == 1:
+            self.show_window = 'scores'
+        elif index == 2:
+            self.show_window = 'instructions'
+        elif index == 3:
+            return False
         return True
         
     def launch_player(self):
@@ -1780,7 +1725,7 @@ class Game:
         self.game_started = True
         if self.wind_effect.rewinding:
             return
-        self.effects.append(Effect("Go!!!", SCREEN_WIDTH // 2 - 90, SCREEN_HEIGHT // 3 - 30, 90, color=YELLOW))
+        self.effects.append(Effect(LAUNCH_TEXT, SCREEN_WIDTH // 2 - 90, SCREEN_HEIGHT // 3 - 30, 90, color=YELLOW))
         self.anime_bursts.append(AnimeBurst("start", SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2, (56, 189, 248), duration=44))
         self.particle_system.add_explosion(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2, YELLOW, count=50, speed=10)
         self.wind_effect.start(duration=70, density=1.4)
@@ -1859,11 +1804,11 @@ class Game:
         self.game_time = 0
         self.hard_mode_started_at = None
         self.last_item_spawn = 0
-        self.item_spawn_interval = 5 * FPS
+        self.item_spawn_interval = ITEM_SPAWN_INTERVAL
         self.obstacle_speed = INITIAL_OBSTACLE_SPEED
         self.obstacle_spawn_count = 1
         self.item_effects = {
-            name: {'active': False, 'timer': 0, 'duration': 10 * FPS}
+            name: {'active': False, 'timer': 0, 'duration': ITEM_DURATION}
             for name in ('speed', 'shrink', 'obstacle_shrink', 'slow')
         }
         self.title_background.reset_escape_sequence()
@@ -1873,27 +1818,12 @@ class Game:
         # 通常サイズのプレイヤー1.3人分の隙間を確保
         required_gap = int(self.player.base_height * 1.3)
         
-        obstacle_types = [
-            # タイプ1: 縦長の長方形（従来型）
-            {'width': 40, 'height_range': (80, 200)},
-            # タイプ2: 正方形
-            {'width': 60, 'height_range': (60, 60)},
-            # タイプ3: 横長の長方形
-            {'width': 80, 'height_range': (40, 60)},
-            # タイプ4: 細長い縦長
-            {'width': 30, 'height_range': (100, 180)},
-            # タイプ5: 中サイズの正方形
-            {'width': 50, 'height_range': (50, 50)},
-        ]
-        
         # 現在の障害物の位置を取得（同じX座標付近の障害物を考慮）
         current_obstacles = [obs for obs in self.obstacles if obs.x > SCREEN_WIDTH - 100]
         
         for _ in range(self.obstacle_spawn_count):
             # ランダムにタイプを選択
-            obstacle_type = random.choice(obstacle_types)
-            width = obstacle_type['width']
-            min_height, max_height = obstacle_type['height_range']
+            width, min_height, max_height = random.choice(OBSTACLE_TYPES)
             height = random.randint(min_height, max_height)
             
             # 隙間を確保しながら障害物を配置
@@ -2013,7 +1943,7 @@ class Game:
 
     @property
     def difficulty_time(self):
-        """星を取った瞬間を6回目の加速とし、実際のプレイ時間と区別する。"""
+        """星を取った瞬間に設定した段階まで進め、実際のプレイ時間と区別する。"""
         if self.hard_mode:
             return HARD_MODE_LEVEL * SPEED_UP_INTERVAL + (self.game_time - self.hard_mode_started_at)
         return self.game_time
@@ -2021,10 +1951,11 @@ class Game:
     def _update_obstacle_spawns(self):
         elapsed = self.difficulty_time
         if elapsed <= OPENING_SECONDS * FPS:
-            if elapsed == 1:
+            if self.game_time == 1:
                 # 再挑戦時は中央の星と重ならず、取得後の加速にも対応できる間隔を取る。
                 player = self.player.get_rect()
-                lead_seconds = 4 if any(isinstance(item, HardModeStar) for item in self.items) else 3
+                retry = any(isinstance(item, HardModeStar) for item in self.items)
+                lead_seconds = RETRY_OBSTACLE_SECONDS if retry else FIRST_OBSTACLE_SECONDS
                 x = player.right + lead_seconds * FPS * self.obstacle_speed
                 height = random.randint(80, 120)
                 y = player.centery - height // 2 + random.randint(-20, 20)
@@ -2043,26 +1974,17 @@ class Game:
         """序盤終了後のランダム生成確率を求める。"""
         game_seconds = game_time / FPS
         
-        # 段階定義: (開始時間, 終了時間, 開始確率, 終了確率)
-        stages = [
-            (0, OPENING_SECONDS, 0.0, 0.0),
-            (OPENING_SECONDS, 40, 0.008, 0.01),
-            (40, 70, 0.016, 0.02),    
-            (70, 90, 0.025, 0.03),   
-            (90, 120, 0.05, 0.055),  
-        ]
-        
         # 該当する段階を見つけて線形補間
-        for start_time, end_time, start_prob, end_prob in stages:
+        for start_time, end_time, start_prob, end_prob in SPAWN_STAGES:
             if start_time <= game_seconds < end_time:
                 progress = (game_seconds - start_time) / (end_time - start_time)
                 return start_prob + (end_prob - start_prob) * progress
         
-        # ハードでは通常の上限から、加速ごとに抽選確率を1ポイントずつ上げる。
+        # ハードでは通常の最終段階から、加速ごとに抽選確率を上げる。
         if self.hard_mode:
             extra_levels = game_time // SPEED_UP_INTERVAL - HARD_MODE_LEVEL
-            return min(0.15, 0.10 + 0.01 * extra_levels)
-        return 0.1
+            return min(HARD_SPAWN_LIMIT, FINAL_SPAWN_CHANCE + HARD_SPAWN_STEP * extra_levels)
+        return FINAL_SPAWN_CHANCE
     
     def get_spawn_count_weights(self, game_time):
         """時間経過とともに生成個数の重みを変化させる"""
@@ -2086,23 +2008,8 @@ class Game:
     
     def spawn_random_obstacle(self):
         """完全無秩序ランダム出現モード用：1個ずつランダムに生成"""
-        obstacle_types = [
-            # タイプ1: 縦長の長方形（従来型）
-            {'width': 40, 'height_range': (80, 200)},
-            # タイプ2: 正方形
-            {'width': 60, 'height_range': (60, 60)},
-            # タイプ3: 横長の長方形
-            {'width': 80, 'height_range': (40, 60)},
-            # タイプ4: 細長い縦長
-            {'width': 30, 'height_range': (100, 180)},
-            # タイプ5: 中サイズの正方形
-            {'width': 50, 'height_range': (50, 50)},
-        ]
-        
         # ランダムにタイプを選択
-        obstacle_type = random.choice(obstacle_types)
-        width = obstacle_type['width']
-        min_height, max_height = obstacle_type['height_range']
+        width, min_height, max_height = random.choice(OBSTACLE_TYPES)
         height = random.randint(min_height, max_height)
         
         # 完全ランダムな位置に配置（隙間確保は最小限、画面内であればOK）
@@ -2120,16 +2027,16 @@ class Game:
 
     def _speed_up(self, *, hard_start=False):
         level = self.difficulty_time // SPEED_UP_INTERVAL
-        self.obstacle_speed = INITIAL_OBSTACLE_SPEED + 0.5 * level
-        multiplier = 0.7 if self.item_effects['slow']['active'] else 1.0
+        self.obstacle_speed = INITIAL_OBSTACLE_SPEED + OBSTACLE_SPEED_STEP * level
+        multiplier = SLOW_MULTIPLIER if self.item_effects['slow']['active'] else 1.0
         for obstacle in self.obstacles:
             obstacle.base_speed = self.obstacle_speed
             obstacle.apply_speed_reduction(multiplier)
 
         if hard_start:
-            message = Effect("HARD MODE\nSTART", SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2, 90, color=PURPLE, center=True)
+            message = Effect(HARD_MODE_START_TEXT, SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2, 90, color=PURPLE, center=True)
         else:
-            message = Effect("Speed UP!!!", SCREEN_WIDTH // 2 - 150, SCREEN_HEIGHT // 2, 90)
+            message = Effect(SPEED_UP_TEXT, SCREEN_WIDTH // 2 - 150, SCREEN_HEIGHT // 2, 90)
         self.effects.append(message)
         self.sound_manager.play('speed_up')
         self.particle_system.add_explosion(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2, YELLOW, count=30, speed=8)
@@ -2154,8 +2061,7 @@ class Game:
                     break
             self.game_background.update(self.score, self.obstacle_speed, current_item_effect)
             
-            # スコア加算（0.1秒ごと = 6フレームごと）
-            if self.score_timer >= 6:
+            if self.score_timer >= SCORE_INTERVAL:
                 self.score += HARD_MODE_SCORE_MULTIPLIER if self.hard_mode else 1
                 self.score_timer = 0
                 
@@ -2163,7 +2069,7 @@ class Game:
 
             # アイテムの生成（出現頻度を少し増やす）
             if self.game_time - self.last_item_spawn >= self.item_spawn_interval:
-                if random.random() < 0.4:  # 40%の確率
+                if random.random() < ITEM_SPAWN_CHANCE:
                     self.spawn_item()
                 self.last_item_spawn = self.game_time
                 
@@ -2198,15 +2104,15 @@ class Game:
                             
         # アイテム効果の適用
         if self.item_effects['speed']['active']:
-            self.player.apply_speed_boost(1.5)
+            self.player.apply_speed_boost(SPEED_MULTIPLIER)
         if self.item_effects['shrink']['active']:
-            self.player.apply_size_reduction(0.6)
+            self.player.apply_size_reduction(SHRINK_MULTIPLIER)
         if self.item_effects['obstacle_shrink']['active']:
             for obstacle in self.obstacles:
-                obstacle.apply_size_reduction(0.7)
+                obstacle.apply_size_reduction(OBSTACLE_SHRINK_MULTIPLIER)
         if self.item_effects['slow']['active']:
             for obstacle in self.obstacles:
-                obstacle.apply_speed_reduction(0.7)
+                obstacle.apply_speed_reduction(SLOW_MULTIPLIER)
                 
         # 障害物の更新（ゲームオーバー演出中は停止）
         if self.game_over_effect_timer == 0:
@@ -2220,14 +2126,14 @@ class Game:
                     player_rect = self.player.get_rect()
                     collision_x = player_rect.centerx
                     collision_y = player_rect.centery
-                    self.pod_explosions.append(PodExplosion(collision_x, collision_y, duration=90))
+                    self.pod_explosions.append(PodExplosion(collision_x, collision_y, duration=GAME_OVER_FRAMES))
                     self.particle_system.add_explosion(collision_x, collision_y, (248, 113, 113), count=92, speed=13)
                     self.particle_system.add_sparkle(collision_x, collision_y, (251, 191, 36), count=34)
                     self.anime_bursts.append(AnimeBurst("impact", collision_x, collision_y, (248, 113, 113), duration=74))
                     self.sound_manager.play('obstacle_hit')
                     self.screen_shake.shake(intensity=22, duration=72)  # 長めのシェイク
                     self.flash_alpha = 240  # 強いフラッシュ
-                    self.game_over_effect_timer = 90  # 1.5秒（90フレーム）の演出時間
+                    self.game_over_effect_timer = GAME_OVER_FRAMES
                     # ゲームを停止（プレイヤーと障害物の移動を停止）
                     self.game_started = False
                     return
@@ -2248,7 +2154,7 @@ class Game:
                             self._speed_up(hard_start=True)
                             continue
 
-                        self.score += 100
+                        self.score += ITEM_SCORE
                         # 効果を適用
                         self.item_effects[item.type]['active'] = True
                         self.item_effects[item.type]['timer'] = 0
@@ -2264,7 +2170,7 @@ class Game:
                         self.screen_shake.shake(intensity=4, duration=12)
                         
                         # スコア加算エフェクト
-                        self.effects.append(Effect("+100", item_x, item_y, duration=40, color=item.color))
+                        self.effects.append(Effect(f"+{ITEM_SCORE}", item_x, item_y, duration=40, color=item.color))
                         
         # エフェクトの更新
         for effect in self.effects[:]:
@@ -2425,20 +2331,20 @@ class Game:
                 (0, cut),
             ]
             if state == "hover":
-                top_color = (22, 57, 83, 238)
-                bottom_color = (8, 18, 32, 242)
+                top_color = (*BUTTON_HOVER_START, 238)
+                bottom_color = (*BUTTON_HOVER_END, 242)
                 border_color = (125, 211, 252)
                 accent_color = (248, 113, 113)
                 glow_alpha = 76
             elif state == "clicked":
-                top_color = (14, 23, 38, 245)
-                bottom_color = (5, 10, 20, 248)
+                top_color = (*BUTTON_CLICKED_START, 245)
+                bottom_color = (*BUTTON_CLICKED_END, 248)
                 border_color = (248, 113, 113)
                 accent_color = (251, 191, 36)
                 glow_alpha = 45
             else:
-                top_color = (16, 30, 48, 228)
-                bottom_color = (5, 11, 23, 236)
+                top_color = (*BUTTON_BLUE_START, 228)
+                bottom_color = (*BUTTON_BLUE_END, 236)
                 border_color = (94, 116, 142)
                 accent_color = (56, 189, 248)
                 glow_alpha = 32
@@ -2465,7 +2371,7 @@ class Game:
             pygame.draw.line(button_surf, accent_color, (10, scaled_height - 7), (scaled_width // 3, scaled_height - 7), 2)
             pygame.draw.rect(button_surf, (*accent_color, 110), (scaled_width - 28, 10, 12, scaled_height - 20))
             for px in range(cut + 14, scaled_width - 42, 22):
-                pygame.draw.line(button_surf, (148, 163, 184, 35), (px, 12), (px + 9, scaled_height - 12), 1)
+                pygame.draw.line(button_surf, (*BORDER_COLOR, 35), (px, 12), (px + 9, scaled_height - 12), 1)
             
             self.button_surface_cache[cache_key] = button_surf
         
@@ -2529,7 +2435,7 @@ class Game:
             body.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
             window_surf.blit(body, (0, 0))
             
-            pygame.draw.polygon(window_surf, (148, 163, 184), panel, 2)
+            pygame.draw.polygon(window_surf, BORDER_COLOR, panel, 2)
             pygame.draw.polygon(window_surf, (56, 189, 248, 82), panel, 5)
             pygame.draw.line(window_surf, (248, 113, 113), (56, 72), (window_width - 56, 72), 3)
             pygame.draw.line(window_surf, (56, 189, 248), (56, window_height - 92), (window_width - 56, window_height - 92), 2)
@@ -2544,7 +2450,7 @@ class Game:
                 pygame.draw.line(window_surf, (251, 191, 36), (corner_x, corner_y), (corner_x, corner_y + sy * 48), 3)
             
             for line_y in range(112, window_height - 112, 18):
-                pygame.draw.line(window_surf, (148, 163, 184, 20), (64, line_y), (window_width - 64, line_y), 1)
+                pygame.draw.line(window_surf, (*BORDER_COLOR, 20), (64, line_y), (window_width - 64, line_y), 1)
             
             self.window_surface_cache[cache_key] = window_surf
         
@@ -2582,26 +2488,19 @@ class Game:
         self.title_background.draw(self.screen)
         
         # タイトル（かっこよく）
-        TextRenderer.draw_title(self.screen, "yokero", SCREEN_WIDTH // 2, 120, size=80, color=TEXT_LIGHT)
+        TextRenderer.draw_title(self.screen, GAME_TITLE, SCREEN_WIDTH // 2, 120, size=80, color=TEXT_LIGHT)
         
         # ボタン
         button_font = get_japanese_font(32)
-        buttons = [
-            ("ゲームスタート", 280),
-            ("スコア", 360),
-            ("説明", 440),
-            ("終了", 520)
-        ]
-        
         mouse_x, mouse_y = pygame.mouse.get_pos()
         mouse_pressed = pygame.mouse.get_pressed()[0]  # 左クリック状態
         if not self.is_transitioning:
-            for i, (text, y) in enumerate(buttons):
-                hover = 450 <= mouse_x <= 750 and y <= mouse_y <= y + 50
+            for i, rect in enumerate(self.start_buttons):
+                hover = rect.collidepoint(mouse_x, mouse_y)
                 # キーボード選択状態も考慮
                 selected = (i == self.start_screen_selection) or hover
                 clicked = hover and mouse_pressed
-                self.draw_button(450, y, 300, 50, text, button_font, selected, clicked)
+                self.draw_button(*rect, START_MENU_LABELS[i], button_font, selected, clicked)
         
         # ウインドウを表示
         if self.show_window == 'scores':
@@ -2613,7 +2512,7 @@ class Game:
             self.draw_window("スコアランキング", content_lines)
                 
         elif self.show_window == 'instructions':
-            self.draw_window("説明", INSTRUCTIONS_TEXT)
+            self.draw_window(START_MENU_LABELS[2], INSTRUCTIONS_TEXT)
             
     def draw_playing_screen(self):
         # 画面シェイクのオフセットを適用
@@ -2685,7 +2584,7 @@ class Game:
         
         # ゲーム開始前のメッセージ（ゲームオーバー演出中は表示しない、演出用）
         if not self.game_started and self.game_over_effect_timer == 0:
-            TextRenderer.draw_effect(self.screen, "スペースキーでスタート", 
+            TextRenderer.draw_effect(self.screen, START_PROMPT,
                                    SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2, 
                                    size=52, color=YELLOW)
             
